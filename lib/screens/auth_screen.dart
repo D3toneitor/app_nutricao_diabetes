@@ -22,13 +22,14 @@ class _AuthScreenState extends State<AuthScreen> {
   final birth = TextEditingController();
   final city = TextEditingController();
   final password = TextEditingController();
+  final inviteCode = TextEditingController();
   String role = 'patient';
   bool terms = false;
   bool loading = false;
 
   @override
   void dispose() {
-    for (final c in [name, email, phone, birth, city, password]) {
+    for (final c in [name, email, phone, birth, city, password, inviteCode]) {
       c.dispose();
     }
     super.dispose();
@@ -62,6 +63,7 @@ class _AuthScreenState extends State<AuthScreen> {
       return;
     }
     final r = role == 'nutritionist' ? Role.nutritionist : Role.patient;
+    widget.state.notice = null;
     setState(() => loading = true);
     final AuthResult res = creating
         ? await widget.state.signUp(
@@ -72,6 +74,7 @@ class _AuthScreenState extends State<AuthScreen> {
             phone: phone.text,
             birthDate: birth.text,
             city: city.text.trim(),
+            inviteCode: inviteCode.text,
           )
         : await widget.state.signIn(
             email: email.text.trim(),
@@ -231,11 +234,26 @@ class _AuthScreenState extends State<AuthScreen> {
 
   Widget _gap() => const SizedBox(height: 14);
 
+  Widget _noticeBox() => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 18),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.danger.withValues(alpha: .1),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Text(
+      widget.state.notice!,
+      style: const TextStyle(fontSize: 12, color: AppColors.danger),
+    ),
+  );
+
   Widget _form() => Form(
     key: _key,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (widget.state.notice != null) _noticeBox(),
         Eyebrow(creating ? 'Comece agora' : 'Bem-vindo de volta'),
         const SizedBox(height: 6),
         Text(
@@ -341,6 +359,28 @@ class _AuthScreenState extends State<AuthScreen> {
           ],
           onChanged: (v) => setState(() => role = v ?? role),
         ),
+        if (creating && role == 'patient') ...[
+          _gap(),
+          TextFormField(
+            controller: inviteCode,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
+              LengthLimitingTextInputFormatter(6),
+            ],
+            decoration: const InputDecoration(
+              labelText: 'Código de convite',
+              hintText: 'Ex.: K7M2QX',
+              helperText:
+                  'Peça o código de 6 letras ou números à sua nutricionista.',
+            ),
+            validator: (v) =>
+                !AuthService.enabled ||
+                    RegExp(r'^[A-Za-z0-9]{6}$').hasMatch((v ?? '').trim())
+                ? null
+                : 'Informe o código de 6 caracteres',
+          ),
+        ],
         if (creating)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,

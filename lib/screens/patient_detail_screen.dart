@@ -4,6 +4,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glucose_chart.dart';
+import '../widgets/nutri_sheets.dart';
 import 'diet_screen.dart';
 
 class PatientDetailScreen extends StatelessWidget {
@@ -30,7 +31,16 @@ class PatientDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final history = _history();
     return Scaffold(
-      appBar: AppBar(title: Text(patient.name)),
+      appBar: AppBar(
+        title: Text(patient.name),
+        actions: [
+          IconButton(
+            tooltip: 'Excluir paciente',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => confirmDeletePatient(context, state, patient, closeScreen: true),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(16), children: [
           Row(children: [

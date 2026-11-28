@@ -145,6 +145,8 @@ class Patient {
     required this.last,
     required this.glucose,
     required this.status,
+    this.uid,
+    this.inviteCode,
   });
   final int id;
   final String name;
@@ -153,7 +155,11 @@ class Patient {
   final String last;
   final int glucose;
   final String status;
+  final String? uid; // id da conta no Supabase (null = paciente de demonstração)
+  final String? inviteCode; // preenchido quando é um convite ainda não usado
   Map<String, dynamic> toJson() => {
+    'uid': uid,
+    'inviteCode': inviteCode,
     'id': id,
     'name': name,
     'initials': initials,
@@ -170,6 +176,8 @@ class Patient {
     last: j['last'] as String,
     glucose: j['glucose'] as int,
     status: j['status'] as String,
+    uid: j['uid'] as String?,
+    inviteCode: j['inviteCode'] as String?,
   );
 }
 

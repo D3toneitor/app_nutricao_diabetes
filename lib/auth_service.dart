@@ -67,6 +67,7 @@ class AuthService {
     String phone = '',
     String birthDate = '',
     String city = '',
+    String inviteCode = '', // código de convite (obrigatório para paciente)
   }) async {
     if (!enabled) {
       return const AuthResult(ok: false, message: 'Supabase não configurado.');
@@ -81,6 +82,7 @@ class AuthService {
           'telefone': phone,
           'data_nascimento': birthDate,
           'cidade': city,
+          'codigo': inviteCode,
         },
       );
       debugPrint(
@@ -162,6 +164,9 @@ class AuthService {
     }
     if (m.contains('valid email') || m.contains('invalid email')) {
       return 'E-mail inválido.';
+    }
+    if (m.contains('database error saving new user')) {
+      return 'Não foi possível criar a conta. Confira o código de convite (ele vale uma vez só e por 7 dias).';
     }
     if (m.contains('rate limit')) {
       return 'Muitas tentativas. Aguarde um pouco e tente de novo.';

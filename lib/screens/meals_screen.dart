@@ -163,6 +163,14 @@ class _MealsScreenState extends State<MealsScreen> {
             style: TextStyle(fontSize: 11, color: AppColors.muted),
           ),
           const SizedBox(height: 6),
+          if (portions.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'Aguardando sua nutricionista montar sua dieta.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+            ),
           for (final p in portions)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
