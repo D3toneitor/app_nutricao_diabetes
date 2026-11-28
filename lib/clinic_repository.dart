@@ -1,0 +1,167 @@
+// clinic_repository.dart
+// Convites, pacientes e dieta no Supabase (usado pela nutricionista e pelo paciente).
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'auth_service.dart';
+import 'nutrition.dart';
+
+class ClinicRepository {
+  ClinicRepository._();
+  static SupabaseClient get _c => Supabase.instance.client;
+
+  // ---------------- código de convite ----------------
+  // Sem I, O, 0 e 1 para não confundir quando o código é ditado.
+  static const _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  static final _format = RegExp(r'^[A-Z0-9]{6}$');
+
+  static String generateCode() {
+    final r = Random.secure();
+    return String.fromCharCodes(
+      List.generate(6, (_) => _alphabet.codeUnitAt(r.nextInt(_alphabet.length))),
+    );
+  }
+
+  static String normalizeCode(String s) => s.trim().toUpperCase();
+  static bool validCodeFormat(String s) => _format.hasMatch(s);
+
+  /// O código existe, não venceu e não foi usado? null = não deu para verificar.
+  static Future<bool?> checkInvite(String code) async {
+    try {
+      final r = await _c.rpc('validar_convite', params: {'p_codigo': normalizeCode(code)});
+      return r == true;
+    } catch (e) {
+      debugPrint('[Clinic] checkInvite falhou: $e');
+      return null;
+    }
+  }
+
+  // ---------------- nutricionista: convites ----------------
+  /// Devolve null se deu certo, ou a mensagem de erro.
+  static Future<String?> createInvite({required String code, required String patientName}) async {
+    final uid = AuthService.user?.id;
+    if (uid == null) return 'Você precisa estar logada.';
+    try {
+      await _c.from('convite').insert({
+        'codigo': code,
+        'nutricionista_id': uid,
+        'nome_paciente': patientName,
+      });
+      return null;
+    } on PostgrestException catch (e) {
+      debugPrint('[Clinic] createInvite: ${e.code} ${e.message}');
+      if (e.code == '23505') return 'Esse código já existe ou já foi usado. Escolha outro.';
+      return 'Não foi possível criar o código: ${e.message}';
+    } catch (e) {
+      debugPrint('[Clinic] createInvite falhou: $e');
+      return 'Sem conexão. Tente de novo.';
+    }
+  }
+
+  /// Convites ainda válidos (não usados e não vencidos).
+  static Future<List<Map<String, dynamic>>> listInvites() async {
+    final uid = AuthService.user?.id;
+    if (uid == null) return [];
+    final rows = await _c
+        .from('convite')
+        .select('codigo, nome_paciente, expira_em, usado_em')
+        .eq('nutricionista_id', uid)
+        .order('criado_em', ascending: false);
+    final now = DateTime.now();
+    return [
+      for (final r in rows)
+        if (r['usado_em'] == null &&
+            (DateTime.tryParse('${r['expira_em']}')?.isAfter(now) ?? false))
+          Map<String, dynamic>.from(r),
+    ];
+  }
+
+  static Future<String?> cancelInvite(String code) async {
+    try {
+      await _c.from('convite').delete().eq('codigo', code);
+      return null;
+    } catch (e) {
+      debugPrint('[Clinic] cancelInvite falhou: $e');
+      return 'Não foi possível cancelar o convite.';
+    }
+  }
+
+  // ---------------- nutricionista: pacientes ----------------
+  static Future<List<Map<String, dynamic>>> listPatients() async {
+    final uid = AuthService.user?.id;
+    if (uid == null) return [];
+    final rows = await _c
+        .from('perfil')
+        .select('id, nome, email, criado_em')
+        .eq('nutricionista_id', uid)
+        .order('nome');
+    return [for (final r in rows) Map<String, dynamic>.from(r)];
+  }
+
+  /// Apaga a conta do paciente (só funciona para os pacientes dela).
+  static Future<String?> deletePatient(String patientUid) async {
+    try {
+      await _c.rpc('excluir_paciente', params: {'p_paciente': patientUid});
+      return null;
+    } on PostgrestException catch (e) {
+      debugPrint('[Clinic] deletePatient: ${e.code} ${e.message}');
+      if (e.message.contains('sem_permissao')) {
+        return 'Você não tem permissão para excluir este paciente.';
+      }
+      return 'Não foi possível excluir: ${e.message}';
+    } catch (e) {
+      debugPrint('[Clinic] deletePatient falhou: $e');
+      return 'Sem conexão. Tente de novo.';
+    }
+  }
+
+  // ---------------- dieta ----------------
+  /// Dieta de um paciente (o paciente lê a própria; a nutricionista lê a dos seus).
+  static Future<Map<String, List<PlanItem>>> loadPlan(String patientUid) async {
+    final rows = await _c
+        .from('dieta_item')
+        .select('refeicao, taco_id, gramas, ordem')
+        .eq('paciente_id', patientUid)
+        .order('ordem');
+    final plan = <String, List<PlanItem>>{
+      for (final k in planByMeal.keys) k: <PlanItem>[],
+    };
+    for (final r in rows) {
+      plan.putIfAbsent(r['refeicao'] as String, () => <PlanItem>[]).add(
+            PlanItem((r['taco_id'] as num).toInt(), (r['gramas'] as num).toDouble()),
+          );
+    }
+    return plan;
+  }
+
+  /// Só a nutricionista do paciente consegue gravar (o banco confere).
+  static Future<String?> savePlan(String patientUid, Map<String, List<PlanItem>> plan) async {
+    final itens = [
+      for (final e in plan.entries)
+        for (final i in e.value) {'refeicao': e.key, 'taco_id': i.tacoId, 'gramas': i.grams},
+    ];
+    try {
+      await _c.rpc('salvar_dieta', params: {'p_paciente': patientUid, 'p_itens': itens});
+      return null;
+    } on PostgrestException catch (e) {
+      debugPrint('[Clinic] savePlan: ${e.code} ${e.message}');
+      if (e.message.contains('sem_permissao')) return 'Você não tem permissão para alterar esta dieta.';
+      return 'Não foi possível salvar: ${e.message}';
+    } catch (e) {
+      debugPrint('[Clinic] savePlan falhou: $e');
+      return 'Sem conexão. Tente de novo.';
+    }
+  }
+
+  // ---------------- conta ----------------
+  /// Perfil do usuário logado. null = a conta não existe mais (foi excluída).
+  /// Lança exceção se não deu para consultar (ex.: sem internet).
+  static Future<Map<String, dynamic>?> perfilStrict() async {
+    final u = AuthService.user;
+    if (u == null) return null;
+    final r = await _c.from('perfil').select().eq('id', u.id).maybeSingle();
+    return r == null ? null : Map<String, dynamic>.from(r);
+  }
+}

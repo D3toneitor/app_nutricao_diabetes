@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'data.dart';
 import 'models.dart';
 import 'auth_service.dart';
+import 'clinic_repository.dart';
+import 'nutrition.dart';
 
 enum Role { patient, nutritionist }
 
@@ -99,6 +101,7 @@ class AppState extends ChangeNotifier {
 
   void logout() {
     AuthService.signOut();
+    if (AuthService.enabled) patients.clear(); // lista de pacientes não fica no aparelho
     authenticated = false;
     role = Role.patient;
     tab = 0;
@@ -117,6 +120,8 @@ class AppState extends ChangeNotifier {
     tab = i;
     messageTarget = '';
     notifyListeners();
+    if (role == Role.patient && i <= 1) refreshPlan(); // dieta pode ter mudado
+    if (role == Role.nutritionist && i == 0) reloadPatients();
   }
 
   /// Abre a aba Mensagens já na conversa com [name].
@@ -127,7 +132,8 @@ class AppState extends ChangeNotifier {
   }
 
   // ---- Ações: conta (Supabase) ----
-  /// Cria a conta. Com o Supabase configurado, cria de verdade; senão, cadastro local (como antes).
+  /// Cria a conta. O paciente só consegue com um código de convite criado pela
+  /// nutricionista (o servidor confere de novo). Sem Supabase, cadastro local.
   Future<AuthResult> signUp(
     Role r, {
     required String name,
@@ -136,10 +142,12 @@ class AppState extends ChangeNotifier {
     String phone = '',
     String birthDate = '',
     String city = '',
+    String inviteCode = '',
   }) async {
     debugPrint(
       '[Auth] signUp chamado. Supabase ${AuthService.enabled ? 'LIGADO' : 'DESLIGADO (cadastro só local, nada vai ao Supabase)'}',
     );
+    notice = null;
     if (!AuthService.enabled) {
       authenticate(
         r,
@@ -152,6 +160,22 @@ class AppState extends ChangeNotifier {
       );
       return const AuthResult(ok: true);
     }
+    final code = ClinicRepository.normalizeCode(inviteCode);
+    if (r == Role.patient) {
+      if (!ClinicRepository.validCodeFormat(code)) {
+        return const AuthResult(ok: false, message: 'O código de convite tem 6 letras ou números.');
+      }
+      final valid = await ClinicRepository.checkInvite(code);
+      if (valid == null) {
+        return const AuthResult(ok: false, message: 'Não foi possível validar o código. Verifique a internet.');
+      }
+      if (!valid) {
+        return const AuthResult(
+          ok: false,
+          message: 'Código de convite inválido, vencido ou já usado. Peça um novo à sua nutricionista.',
+        );
+      }
+    }
     final res = await AuthService.signUp(
       email: email,
       password: password,
@@ -160,8 +184,15 @@ class AppState extends ChangeNotifier {
       phone: phone,
       birthDate: birthDate,
       city: city,
+      inviteCode: code,
     );
     if (res.ok && !res.needsConfirmation) {
+      final uid = AuthService.user?.id;
+      if (r == Role.patient && uid != null) {
+        _wipePatientData(); // conta nova começa sem dados de outra pessoa
+        dataOwner = uid;
+      }
+      await _loadRemoteData(r);
       authenticate(
         r,
         creating: true,
@@ -184,12 +215,21 @@ class AppState extends ChangeNotifier {
     debugPrint(
       '[Auth] signIn chamado. Supabase ${AuthService.enabled ? 'LIGADO' : 'DESLIGADO (login só local)'}',
     );
+    notice = null;
     if (!AuthService.enabled) {
       authenticate(fallbackRole ?? role);
       return const AuthResult(ok: true);
     }
     final res = await AuthService.signIn(email: email, password: password);
-    if (res.ok) await _applyPerfil(fallbackRole ?? role);
+    if (!res.ok) return res;
+    final found = await _applyPerfil(fallbackRole ?? role);
+    if (!found) {
+      await AuthService.signOut();
+      return const AuthResult(
+        ok: false,
+        message: 'Esta conta não existe mais. Se você é paciente, peça um novo código à sua nutricionista.',
+      );
+    }
     return res;
   }
 
@@ -203,11 +243,21 @@ class AppState extends ChangeNotifier {
       }
       return;
     }
-    await _applyPerfil(role);
+    final found = await _applyPerfil(role);
+    if (!found) await _accountRemoved();
   }
 
-  Future<void> _applyPerfil(Role fallback) async {
-    final p = await AuthService.loadPerfil();
+  /// Lê o perfil no servidor e entra. Devolve false se a conta não existe mais.
+  Future<bool> _applyPerfil(Role fallback) async {
+    Map<String, dynamic>? p;
+    var offline = false;
+    try {
+      p = await ClinicRepository.perfilStrict();
+    } catch (e) {
+      offline = true; // sem internet: segue com o que está salvo no aparelho
+      debugPrint('[Auth] não foi possível ler o perfil: $e');
+    }
+    if (!offline && p == null) return false;
     var r = fallback;
     if (p != null) {
       r = p['papel'] == 'nutricionista' ? Role.nutritionist : Role.patient;
@@ -219,8 +269,222 @@ class AppState extends ChangeNotifier {
         birthDate: nz(p['data_nascimento']),
         city: nz(p['cidade']),
       );
+      if (r == Role.patient) _claimLocalData(p['id'] as String);
     }
+    await _loadRemoteData(r);
     authenticate(r);
+    return true;
+  }
+
+  // ---- Conta removida pela nutricionista ----
+  /// Mensagem mostrada na tela de login (ex.: conta removida).
+  String? notice;
+
+  /// Id da conta dona dos dados guardados neste aparelho (refeições, glicemia...).
+  String? dataOwner;
+
+  Future<void> _accountRemoved() async {
+    await AuthService.signOut();
+    _wipePatientData();
+    dataOwner = null;
+    patients.clear();
+    notice = 'Sua conta foi removida pela nutricionista. Para voltar, peça um novo código de convite.';
+    authenticated = false;
+    role = Role.patient;
+    tab = 0;
+    messageTarget = '';
+    notifyListeners();
+  }
+
+  /// Limpa os dados do paciente guardados no aparelho (volta ao estado de app novo).
+  void _wipePatientData() {
+    foodLogs.clear();
+    glucoseLogs
+      ..clear()
+      ..addAll(initialGlucose());
+    medications
+      ..clear()
+      ..addAll(initialMedications());
+    water = 0;
+    confetti = false;
+  }
+
+  /// Se outra pessoa usou este aparelho antes, os dados dela são apagados.
+  void _claimLocalData(String uid) {
+    if (dataOwner != null && dataOwner != uid) _wipePatientData();
+    dataOwner = uid;
+  }
+
+  // ---- Dados que vêm do servidor ----
+  Future<void> _loadRemoteData(Role r) async {
+    if (!AuthService.enabled) return;
+    try {
+      if (r == Role.patient) {
+        await Nutrition.instance.setPlan(await ClinicRepository.loadPlan(AuthService.user!.id));
+      } else {
+        await _loadPatients();
+      }
+    } catch (e) {
+      debugPrint('[Clinic] não foi possível carregar os dados: $e');
+      // paciente sem internet no 1º acesso: não mostra o plano de exemplo
+      if (r == Role.patient && Nutrition.instance.usingExample) {
+        await Nutrition.instance.setPlan(<String, List<PlanItem>>{});
+      }
+    }
+  }
+
+  DateTime? _lastPlanRefresh;
+
+  /// Paciente: busca de novo a dieta (a nutricionista pode ter mudado).
+  /// Também confere se a conta ainda existe.
+  Future<void> refreshPlan({bool force = false}) async {
+    if (!AuthService.enabled || role != Role.patient || !authenticated) return;
+    final now = DateTime.now();
+    if (!force && _lastPlanRefresh != null && now.difference(_lastPlanRefresh!).inSeconds < 20) return;
+    _lastPlanRefresh = now;
+    try {
+      if (await ClinicRepository.perfilStrict() == null) {
+        await _accountRemoved();
+        return;
+      }
+      final plan = await ClinicRepository.loadPlan(AuthService.user!.id);
+      if (await Nutrition.instance.setPlan(plan)) notifyListeners();
+    } catch (e) {
+      debugPrint('[Clinic] refreshPlan falhou: $e');
+    }
+  }
+
+  // ---- Nutricionista: pacientes, convites e dieta ----
+  /// Pacientes com conta (os convites pendentes não contam).
+  int get patientCount =>
+      patients.where((p) => p.inviteCode == null).length + (AuthService.enabled ? 0 : 20);
+
+  static String _initialsOf(String name) => name
+      .split(' ')
+      .where((p) => p.isNotEmpty)
+      .map((p) => p[0])
+      .take(2)
+      .join()
+      .toUpperCase();
+
+  static String _fmtDate(Object? iso) {
+    final d = DateTime.tryParse('$iso')?.toLocal();
+    if (d == null) return '—';
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  }
+
+  Patient _patientFromRow(Map<String, dynamic> r) {
+    final uid = r['id'] as String;
+    final n = ((r['nome'] as String?) ?? '').trim();
+    final shown = n.isEmpty ? ((r['email'] as String?) ?? 'Paciente') : n;
+    return Patient(
+      id: uid.hashCode & 0x7fffffff,
+      name: shown,
+      initials: _initialsOf(shown),
+      condition: 'Paciente',
+      last: 'Cadastro em ${_fmtDate(r['criado_em'])}',
+      glucose: 0,
+      status: 'Ativo',
+      uid: uid,
+    );
+  }
+
+  Patient _inviteAsPatient(Map<String, dynamic> r) {
+    final code = r['codigo'] as String;
+    final n = ((r['nome_paciente'] as String?) ?? '').trim();
+    final shown = n.isEmpty ? 'Convite $code' : n;
+    return Patient(
+      id: code.hashCode & 0x7fffffff,
+      name: shown,
+      initials: _initialsOf(shown),
+      condition: 'Aguardando cadastro',
+      last: 'Código $code',
+      glucose: 0,
+      status: 'Pendente',
+      inviteCode: code,
+    );
+  }
+
+  Future<void> _loadPatients() async {
+    final rows = await ClinicRepository.listPatients();
+    final invites = await ClinicRepository.listInvites();
+    final list = <Patient>[
+      for (final r in rows) _patientFromRow(r),
+      for (final i in invites) _inviteAsPatient(i),
+    ];
+    patients
+      ..clear()
+      ..addAll(list);
+  }
+
+  /// Atualiza a lista de pacientes e convites (também usada no "puxar para atualizar").
+  Future<void> reloadPatients() async {
+    if (!AuthService.enabled || role != Role.nutritionist || !authenticated) return;
+    try {
+      await _loadPatients();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[Clinic] reloadPatients falhou: $e');
+    }
+  }
+
+  /// Cria o código de cadastro de um paciente. Devolve null se deu certo, ou o erro.
+  Future<String?> createInvite({required String code, required String patientName}) async {
+    final c = ClinicRepository.normalizeCode(code);
+    if (!ClinicRepository.validCodeFormat(c)) return 'O código precisa ter 6 letras ou números.';
+    final n = patientName.trim();
+    if (!AuthService.enabled) {
+      patients.add(Patient(
+        id: DateTime.now().millisecondsSinceEpoch,
+        name: n,
+        initials: _initialsOf(n),
+        condition: 'Aguardando cadastro',
+        last: 'Código $c',
+        glucose: 0,
+        status: 'Pendente',
+        inviteCode: c,
+      ));
+      notifyListeners();
+      return null;
+    }
+    final err = await ClinicRepository.createInvite(code: c, patientName: n);
+    if (err == null) await reloadPatients();
+    return err;
+  }
+
+  /// Exclui o paciente (apaga a conta dele) ou cancela um convite pendente.
+  Future<String?> deletePatient(Patient p) async {
+    if (!AuthService.enabled) {
+      patients.removeWhere((x) => x.id == p.id);
+      notifyListeners();
+      return null;
+    }
+    final String? err;
+    if (p.inviteCode != null) {
+      err = await ClinicRepository.cancelInvite(p.inviteCode!);
+    } else if (p.uid != null) {
+      err = await ClinicRepository.deletePatient(p.uid!);
+    } else {
+      err = 'Este paciente não tem conta no servidor.';
+    }
+    if (err == null) await reloadPatients();
+    return err;
+  }
+
+  /// Dieta de um paciente (lida pela nutricionista na tela de dieta).
+  Future<Map<String, List<PlanItem>>> loadPatientPlan(Patient p) async {
+    if (!AuthService.enabled || p.uid == null) return Nutrition.instance.currentPlan;
+    return ClinicRepository.loadPlan(p.uid!);
+  }
+
+  /// Salva a dieta. Devolve null se deu certo, ou o erro.
+  Future<String?> savePatientPlan(Patient p, Map<String, List<PlanItem>> plan) async {
+    if (!AuthService.enabled || p.uid == null) {
+      await Nutrition.instance.setPlan(plan); // modo local: o "paciente" deste aparelho vê a mudança
+      notifyListeners();
+      return null;
+    }
+    return ClinicRepository.savePlan(p.uid!, plan);
   }
 
   // ---- Ações: paciente ----
@@ -339,6 +603,7 @@ class AppState extends ChangeNotifier {
     },
     'settings': settings,
     'notif': notif.toJson(),
+    'dataOwner': dataOwner,
   };
 
   void _restore() {
@@ -349,6 +614,7 @@ class AppState extends ChangeNotifier {
       authenticated = j['authenticated'] == true;
       role = j['role'] == 'nutritionist' ? Role.nutritionist : Role.patient;
       water = (j['water'] as num?)?.toDouble() ?? water;
+      dataOwner = j['dataOwner'] as String?;
 
       List<T> list<T>(String k, T Function(Map<String, dynamic>) f) =>
           (j[k] as List)

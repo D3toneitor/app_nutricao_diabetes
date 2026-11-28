@@ -20,9 +20,11 @@ class _NutritionistPatientsScreenState extends State<NutritionistPatientsScreen>
     final state = widget.state;
     final q = search.toLowerCase();
     final filtered = state.patients.where((p) => p.name.toLowerCase().contains(q) || p.condition.toLowerCase().contains(q)).toList();
-    final total = state.patients.length + 20;
+    final total = state.patientCount;
 
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return RefreshIndicator(
+      onRefresh: state.reloadPatients,
+      child: ListView(padding: const EdgeInsets.all(16), physics: const AlwaysScrollableScrollPhysics(), children: [
       PageHeading(eyebrow: 'Gestão clínica', title: 'Meus pacientes', subtitle: 'Acompanhe a evolução e os planos de seus $total pacientes ativos.'),
       FilledButton.icon(onPressed: () => showAddPatientSheet(context, state), icon: const Icon(Icons.add), label: const Text('Adicionar paciente')),
       const SizedBox(height: 16),
@@ -56,12 +58,15 @@ class _NutritionistPatientsScreenState extends State<NutritionistPatientsScreen>
                 Text(p.glucose > 0 ? '${p.glucose} mg/dL' : '—', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
                 Text(p.status, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: statusColor(p.status))),
               ]),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PatientDetailScreen(state: state, patient: p))),
+              onTap: () => p.inviteCode != null
+                  ? showInviteSheet(context, state, p)
+                  : Navigator.of(context).push(MaterialPageRoute(builder: (_) => PatientDetailScreen(state: state, patient: p))),
             ),
           if (filtered.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('Nenhum paciente encontrado.', style: TextStyle(color: AppColors.muted))),
         ]),
       ),
-    ]);
+    ]),
+    );
   }
 }
 

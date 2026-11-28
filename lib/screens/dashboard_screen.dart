@@ -261,7 +261,7 @@ class DashboardScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        m.title,
+                        Nutrition.instance.titleFor(m.key, m.title),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       Text(
