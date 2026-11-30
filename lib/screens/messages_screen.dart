@@ -31,7 +31,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   List<_Contact> get contacts => widget.state.role == Role.patient
       ? [
           (name: 'Dra. Ana Lima', initials: 'AL', preview: 'Que bom! Até amanhã.', time: '09:41', unread: 1),
-          (name: 'Equipe Equilibra', initials: 'EQ', preview: 'Seu relatório está disponível.', time: 'Ontem', unread: 0),
+          (name: 'Equipe Nutri+', initials: 'EQ', preview: 'Seu relatório está disponível.', time: 'Ontem', unread: 0),
         ]
       : [
           (name: 'Marina Costa', initials: 'MC', preview: 'Estou me adaptando bem ao novo plano.', time: '09:41', unread: 2),

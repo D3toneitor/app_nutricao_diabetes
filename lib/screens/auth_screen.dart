@@ -191,7 +191,7 @@ class _AuthScreenState extends State<AuthScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'equilibra',
+                  'Nutri+',
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
@@ -267,7 +267,7 @@ class _AuthScreenState extends State<AuthScreen> {
         const SizedBox(height: 6),
         Text(
           creating
-              ? 'Preencha seus dados para acessar o Equilibra.'
+              ? 'Preencha seus dados para acessar o Nutri+.'
               : 'Use seus dados para continuar seu acompanhamento.',
           style: const TextStyle(color: AppColors.muted),
         ),

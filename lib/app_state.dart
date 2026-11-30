@@ -15,7 +15,7 @@ String dateKey(DateTime d) =>
 /// Equivale aos useState/localStorage do App() no React.
 /// Qualquer mudança chama notifyListeners() e é salva no aparelho (shared_preferences).
 class AppState extends ChangeNotifier {
-  static const _storageKey = 'equilibra_state_v1';
+  static const _storageKey = 'nutrimais_state_v1';
   SharedPreferences? _prefs;
 
   static Future<AppState> load() async {
@@ -58,7 +58,7 @@ class AppState extends ChangeNotifier {
     ),
     Role.nutritionist: const ProfileInfo(
       name: 'Dra. Ana Lima',
-      email: 'ana.lima@equilibra.com',
+      email: 'ana.lima@nutrimais.com',
       phone: '(11) 98765-4321',
       birthDate: '08 de abril de 1985',
       city: 'São Paulo, SP',

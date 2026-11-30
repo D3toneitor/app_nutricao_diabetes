@@ -21,15 +21,15 @@ Future<void> main() async {
   await AuthService.init(); // Supabase (se configurado)
   final state = await AppState.load();
   await state.syncSession(); // confere se ainda ha login valido
-  runApp(EquilibraApp(state: state));
+  runApp(NutriMaisApp(state: state));
 }
 
-class EquilibraApp extends StatelessWidget {
-  const EquilibraApp({super.key, required this.state});
+class NutriMaisApp extends StatelessWidget {
+  const NutriMaisApp({super.key, required this.state});
   final AppState state;
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Equilibra',
+    title: 'Nutri+',
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     home: RootScreen(state: state),
@@ -91,7 +91,7 @@ class RootScreen extends StatelessWidget {
             children: [
               Icon(Icons.water_drop, color: AppColors.teal),
               SizedBox(width: 8),
-              Text('equilibra', style: TextStyle(fontWeight: FontWeight.w800)),
+              Text('Nutri+', style: TextStyle(fontWeight: FontWeight.w800)),
             ],
           ),
           actions: [
