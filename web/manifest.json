@@ -1,6 +1,6 @@
 {
-    "name": "app_diabetes",
-    "short_name": "app_diabetes",
+    "name": "app_nutricao_diabetes",
+    "short_name": "app_nutricao_diabetes",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
