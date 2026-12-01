@@ -17,8 +17,12 @@ import 'widgets/nutri_sheets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Nutrition.instance.init(); // banco da TACO
-  await AuthService.init(); // Supabase (se configurado)
+  await AuthService.init(); // 1. Inicializa o Supabase primeiro
+  try {
+    await Nutrition.instance.init(); // 2. Tenta carregar o banco da TACO sem travar o app se falhar
+  } catch (e, stack) {
+    debugPrint('Erro ao inicializar Nutrition: $e\n$stack');
+  } 
   final state = await AppState.load();
   await state.syncSession(); // confere se ainda ha login valido
   runApp(NutriMaisApp(state: state));
