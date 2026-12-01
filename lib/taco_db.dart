@@ -10,13 +10,19 @@
 //   final macros = lista.first.porGramas(150);   // macros de 150 g
 //   print(macros.kcal);
 
-import 'dart:io';
+// taco_db.dart
+// Camada de dados da TACO para Android, iOS e Web.
 
-import 'package:flutter/services.dart';
-import 'package:path/path.dart';
+// taco_db.dart
+// Camada de dados da TACO para Android, iOS e Web.
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:sqflite/sqflite.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Macronutrientes. Valores nulos na TACO viram 0.
+import 'taco_db_web.dart'
+    if (dart.library.io) 'taco_db_andrio.dart';
+
 class Macros {
   final double kcal, proteina, carbo, gordura;
   const Macros({
@@ -27,18 +33,18 @@ class Macros {
   });
 
   Macros operator +(Macros o) => Macros(
-    kcal: kcal + o.kcal,
-    proteina: proteina + o.proteina,
-    carbo: carbo + o.carbo,
-    gordura: gordura + o.gordura,
-  );
+        kcal: kcal + o.kcal,
+        proteina: proteina + o.proteina,
+        carbo: carbo + o.carbo,
+        gordura: gordura + o.gordura,
+      );
 
   Macros operator *(double f) => Macros(
-    kcal: kcal * f,
-    proteina: proteina * f,
-    carbo: carbo * f,
-    gordura: gordura * f,
-  );
+        kcal: kcal * f,
+        proteina: proteina * f,
+        carbo: carbo * f,
+        gordura: gordura * f,
+      );
 
   @override
   String toString() =>
@@ -46,7 +52,6 @@ class Macros {
       'C: ${carbo.toStringAsFixed(1)}, G: ${gordura.toStringAsFixed(1)})';
 }
 
-/// Fibra em gramas; demais em miligramas. Valores nulos na TACO viram 0.
 class Micros {
   final double fibra, calcio, manganes, ferro, sodio, potassio, zinco;
   const Micros({
@@ -60,24 +65,24 @@ class Micros {
   });
 
   Micros operator +(Micros o) => Micros(
-    fibra: fibra + o.fibra,
-    calcio: calcio + o.calcio,
-    manganes: manganes + o.manganes,
-    ferro: ferro + o.ferro,
-    sodio: sodio + o.sodio,
-    potassio: potassio + o.potassio,
-    zinco: zinco + o.zinco,
-  );
+        fibra: fibra + o.fibra,
+        calcio: calcio + o.calcio,
+        manganes: manganes + o.manganes,
+        ferro: ferro + o.ferro,
+        sodio: sodio + o.sodio,
+        potassio: potassio + o.potassio,
+        zinco: zinco + o.zinco,
+      );
 
   Micros operator *(double f) => Micros(
-    fibra: fibra * f,
-    calcio: calcio * f,
-    manganes: manganes * f,
-    ferro: ferro * f,
-    sodio: sodio * f,
-    potassio: potassio * f,
-    zinco: zinco * f,
-  );
+        fibra: fibra * f,
+        calcio: calcio * f,
+        manganes: manganes * f,
+        ferro: ferro * f,
+        sodio: sodio * f,
+        potassio: potassio * f,
+        zinco: zinco * f,
+      );
 }
 
 class Alimento {
@@ -85,19 +90,9 @@ class Alimento {
   final String nome;
   final String? categoria;
   final String? preparo;
-
-  /// Macros por 100 g (padrao da TACO).
   final Macros por100g;
-
-  /// Fibra, calcio, manganes, ferro, sodio, potassio e zinco por 100 g.
   final Micros micros100g;
-
-  /// true se algum macro nao foi analisado (NA na TACO).
   final bool incompleto;
-
-  /// Campos sem dado na TACO. Nomes: kcal, proteina_g, carbo_g, gordura_g,
-  /// fibra_g, calcio_mg, manganes_mg, ferro_mg, sodio_mg, potassio_mg, zinco_mg.
-  /// Use para mostrar "sem dado" em vez de "0".
   final Set<String> semDado;
 
   const Alimento({
@@ -111,15 +106,10 @@ class Alimento {
     this.semDado = const {},
   });
 
-  /// Macros para uma quantidade em gramas. Ex.: banana 120 g.
   Macros porGramas(double gramas) => por100g * (gramas / 100);
-
-  /// Fibra e minerais para uma quantidade em gramas.
   Micros microsPorGramas(double gramas) => micros100g * (gramas / 100);
 }
 
-/// Alimento + quantidade em gramas. Ja calcula tudo para essa quantidade.
-/// Ex.: Porcao(iogurte, 170).macros.kcal
 class Porcao {
   final Alimento alimento;
   final double gramas;
@@ -129,11 +119,8 @@ class Porcao {
   Micros get micros => alimento.microsPorGramas(gramas);
 }
 
-/// Sugestao de troca: outra porcao com calorias parecidas.
 class Substituicao {
   final Porcao porcao;
-
-  /// Quanto menor, mais parecido com o original (macros + micros).
   final double distancia;
   const Substituicao(this.porcao, this.distancia);
 }
@@ -141,30 +128,47 @@ class Substituicao {
 class TacoDb {
   static const _asset = 'assets/taco.db';
   static const _arquivo = 'taco.db';
+  static const _tabelaSupabase = 'alimento';
 
   Database? _db;
 
   Future<Database> _abrir() async {
-    if (_db != null) return _db!;
-    final dir = await getDatabasesPath();
-    final caminho = join(dir, _arquivo);
-    if (!await File(caminho).exists()) {
-      final bytes = await rootBundle.load(_asset);
-      await File(caminho).writeAsBytes(
-        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-        flush: true,
-      );
+    if (kIsWeb) {
+      throw UnsupportedError('SQLite local não suportado na Web.');
     }
-    return _db = await openDatabase(caminho, readOnly: true);
+    if (_db != null) return _db!;
+    _db = await abrirBancoMobile(asset: _asset, arquivo: _arquivo);
+    return _db!;
   }
 
-  /// Busca por nome, ignora acento e maiusculas. Ex.: buscar('feijao').
+  List _normalizarLinhas(dynamic data) {
+    return (data as List<dynamic>)
+        .map((item) => Map<String, Object?>.from(item as Map))
+        .toList();
+  }
+
   Future<List<Alimento>> buscar(String texto, {int limite = 30}) async {
+    final termo = _semAcento(texto);
+
+    if (kIsWeb) {
+      final data = await Supabase.instance.client
+          .from(_tabelaSupabase)
+          .select()
+          .ilike('nome_busca', '%$termo%')
+          .order('nome_busca', ascending: true)
+          .limit(limite);
+      final lista = <Alimento>[];
+      for (final item in (data as List<dynamic>)) {
+        lista.add(_deLinha(Map<String, Object?>.from(item as Map)));
+      }
+      return lista;
+    }
+
     final db = await _abrir();
     final rows = await db.query(
       'alimento',
       where: 'nome_busca LIKE ?',
-      whereArgs: ['%${_semAcento(texto)}%'],
+      whereArgs: ['%$termo%'],
       orderBy: 'nome_busca',
       limit: limite,
     );
@@ -172,16 +176,51 @@ class TacoDb {
   }
 
   Future<Alimento?> porId(int id) async {
+    if (kIsWeb) {
+      final data = await Supabase.instance.client
+          .from(_tabelaSupabase)
+          .select()
+          .eq('id', id)
+          .limit(1);
+      final rows = _normalizarLinhas(data);
+      return rows.isEmpty ? null : _deLinha(rows.first);
+    }
+
     final db = await _abrir();
     final rows = await db.query('alimento', where: 'id = ?', whereArgs: [id]);
     return rows.isEmpty ? null : _deLinha(rows.first);
   }
 
-  /// Alimentos da mesma categoria, do mais parecido em kcal para o menos.
   Future<List<Alimento>> substitutos(
     Alimento original, {
     int limite = 5,
   }) async {
+    final kcalAlvo = original.por100g.kcal;
+
+    if (kIsWeb) {
+      final dynamic queryBase = Supabase.instance.client
+          .from(_tabelaSupabase)
+          .select()
+          .neq('id', original.id)
+          .not('kcal', 'is', null);
+
+      final dynamic queryFiltrada = original.categoria != null
+          ? queryBase.eq('categoria', original.categoria!)
+          : queryBase;
+
+      final data = await queryFiltrada;
+      final lista = <Alimento>[];
+      for (final item in (data as List<dynamic>)) {
+        lista.add(_deLinha(Map<String, Object?>.from(item as Map)));
+      }
+      lista.sort(
+        (a, b) => (a.por100g.kcal - kcalAlvo)
+            .abs()
+            .compareTo((b.por100g.kcal - kcalAlvo).abs()),
+      );
+      return lista.take(limite).toList();
+    }
+
     final db = await _abrir();
     final rows = await db.rawQuery(
       '''
@@ -190,34 +229,47 @@ class TacoDb {
       ORDER BY ABS(kcal - ?) ASC
       LIMIT ?
     ''',
-      [original.categoria, original.id, original.por100g.kcal, limite],
+      [original.categoria, original.id, kcalAlvo, limite],
     );
     return rows.map(_deLinha).toList();
   }
 
-  /// Sugere trocas para [original] na quantidade [gramas].
-  ///
-  /// Para cada candidato (mesma categoria): calcula quantas gramas dele
-  /// dao as MESMAS calorias do original, arredonda para multiplo de 5 g e
-  /// ordena pelo quanto macros e micros ficam parecidos.
   Future<List<Substituicao>> substituir(
     Alimento original,
     double gramas, {
     int limite = 5,
-    double fatorMin = 0.3, // evita porcao absurdamente pequena
-    double fatorMax = 3.0, // evita porcao absurdamente grande
+    double fatorMin = 0.3,
+    double fatorMax = 3.0,
     bool mesmaCategoria = true,
   }) async {
     final kcalAlvo = original.por100g.kcal * gramas / 100;
     if (kcalAlvo <= 0) return [];
 
     final usaCategoria = mesmaCategoria && original.categoria != null;
-    final db = await _abrir();
-    final rows = await db.rawQuery(
-      'SELECT * FROM alimento WHERE id != ? AND kcal IS NOT NULL AND kcal > 0 '
-      '${usaCategoria ? 'AND categoria = ?' : ''}',
-      [original.id, if (usaCategoria) original.categoria],
-    );
+    late final List rows;
+
+    if (kIsWeb) {
+      final dynamic queryBase = Supabase.instance.client
+          .from(_tabelaSupabase)
+          .select()
+          .neq('id', original.id)
+          .not('kcal', 'is', null)
+          .gt('kcal', 0);
+
+      final dynamic queryFiltrada = usaCategoria
+          ? queryBase.eq('categoria', original.categoria!)
+          : queryBase;
+
+      final data = await queryFiltrada;
+      rows = _normalizarLinhas(data);
+    } else {
+      final db = await _abrir();
+      rows = await db.rawQuery(
+        'SELECT * FROM alimento WHERE id != ? AND kcal IS NOT NULL AND kcal > 0 '
+        '${usaCategoria ? 'AND categoria = ?' : ''}',
+        [original.id, if (usaCategoria) original.categoria],
+      );
+    }
 
     final base = Porcao(original, gramas);
     final resultado = <Substituicao>[];
@@ -234,7 +286,7 @@ class TacoDb {
       var comparados = 0;
       for (final campo in _referencia.keys) {
         if (original.semDado.contains(campo) || a.semDado.contains(campo)) {
-          continue; // nao compara o que a TACO nao mediu
+          continue;
         }
         dist +=
             (_valor(cand, campo) - _valor(base, campo)).abs() /
@@ -249,8 +301,6 @@ class TacoDb {
     return resultado.take(limite).toList();
   }
 
-  // Valores de referencia (aprox.) usados so para dar peso parecido a
-  // nutrientes de escalas diferentes. Podem ser ajustados.
   static const _referencia = <String, double>{
     'proteina_g': 50,
     'carbo_g': 300,
@@ -291,6 +341,22 @@ class TacoDb {
   }
 
   Future<List<String>> categorias() async {
+    if (kIsWeb) {
+      final data = await Supabase.instance.client
+          .from(_tabelaSupabase)
+          .select('categoria')
+          .not('categoria', 'is', null)
+          .order('categoria', ascending: true);
+      final unicas = <String>{};
+      for (final r in _normalizarLinhas(data)) {
+        final cat = r['categoria'] as String?;
+        if (cat != null && cat.isNotEmpty) {
+          unicas.add(cat);
+        }
+      }
+      return unicas.toList()..sort();
+    }
+
     final db = await _abrir();
     final rows = await db.rawQuery(
       'SELECT DISTINCT categoria FROM alimento WHERE categoria IS NOT NULL ORDER BY categoria',
@@ -298,15 +364,12 @@ class TacoDb {
     return rows.map((r) => r['categoria'] as String).toList();
   }
 
-  /// Soma macros de varios itens: [(alimento, gramas), ...]
   Macros somar(List<(Alimento, double)> itens) =>
       itens.fold(const Macros(), (acc, i) => acc + i.$1.porGramas(i.$2));
 
-  /// Soma fibra e minerais de varios itens: [(alimento, gramas), ...]
   Micros somarMicros(List<(Alimento, double)> itens) =>
       itens.fold(const Micros(), (acc, i) => acc + i.$1.microsPorGramas(i.$2));
 
-  // ---- internos ----
   Alimento _deLinha(Map<String, Object?> r) {
     double? n(String c) => (r[c] as num?)?.toDouble();
     final k = n('kcal'),
@@ -331,7 +394,7 @@ class TacoDb {
         if (r[campo] == null) campo,
     };
     return Alimento(
-      id: r['id'] as int,
+      id: (r['id'] as num).toInt(),
       nome: r['nome'] as String,
       categoria: r['categoria'] as String?,
       preparo: r['preparo'] as String?,
