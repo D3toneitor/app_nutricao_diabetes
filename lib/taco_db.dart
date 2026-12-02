@@ -1,8 +1,7 @@
 // taco_db.dart
 // Camada de dados da TACO. Colar em lib/data/ e usar. Nao precisa saber SQL.
 //
-// Dependencias (pubspec.yaml):  sqflite, path
-// Asset (pubspec.yaml):         assets/taco.db
+// Asset (pubspec.yaml):         assets/taco.json
 //
 // Uso:
 //   final taco = TacoDb();
@@ -16,12 +15,9 @@
 // taco_db.dart
 // Camada de dados da TACO para Android, iOS e Web.
 
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:sqflite/sqflite.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'dart:convert';
 
-import 'taco_db_web.dart'
-    if (dart.library.io) 'taco_db_andrio.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 class Macros {
   final double kcal, proteina, carbo, gordura;
@@ -125,115 +121,81 @@ class Substituicao {
   const Substituicao(this.porcao, this.distancia);
 }
 
+/// Uma linha da TACO na memória (alimento + nome sem acento para a busca).
+class _Entrada {
+  _Entrada(this.alimento) : busca = TacoDb._semAcento(alimento.nome);
+  final Alimento alimento;
+  final String busca;
+}
+
+/// Acesso à TACO. A tabela inteira (597 alimentos, ~160 KB) é lida de
+/// `assets/taco.json` e fica na memória: a busca é instantânea e funciona
+/// igual no Android, iOS e Web, sem SQLite e sem internet.
 class TacoDb {
-  static const _asset = 'assets/taco.db';
-  static const _arquivo = 'taco.db';
-  static const _tabelaSupabase = 'alimento';
+  static const _asset = 'assets/taco.json';
 
-  Database? _db;
+  static List<_Entrada>? _cache;
+  static Future<List<_Entrada>>? _lendo;
 
-  Future<Database> _abrir() async {
-    if (kIsWeb) {
-      throw UnsupportedError('SQLite local não suportado na Web.');
+  Future<List<_Entrada>> _carregar() async {
+    final pronto = _cache;
+    if (pronto != null) return pronto;
+    try {
+      return _cache = await (_lendo ??= _ler());
+    } catch (_) {
+      _lendo = null; // deixa tentar de novo na próxima chamada
+      rethrow;
     }
-    if (_db != null) return _db!;
-    _db = await abrirBancoMobile(asset: _asset, arquivo: _arquivo);
-    return _db!;
   }
 
-  List _normalizarLinhas(dynamic data) {
-    return (data as List<dynamic>)
-        .map((item) => Map<String, Object?>.from(item as Map))
-        .toList();
+  Future<List<_Entrada>> _ler() async {
+    final texto = await rootBundle.loadString(_asset);
+    final lista = json.decode(texto) as List<dynamic>;
+    return [
+      for (final item in lista)
+        _Entrada(_deLinha(Map<String, Object?>.from(item as Map))),
+    ];
   }
 
+  /// Busca por nome (ignora acento e maiúsculas). Esconde alimentos sem dado.
   Future<List<Alimento>> buscar(String texto, {int limite = 30}) async {
     final termo = _semAcento(texto);
-
-    if (kIsWeb) {
-      final data = await Supabase.instance.client
-          .from(_tabelaSupabase)
-          .select()
-          .ilike('nome_busca', '%$termo%')
-          .order('nome_busca', ascending: true)
-          .limit(limite);
-      final lista = <Alimento>[];
-      for (final item in (data as List<dynamic>)) {
-        lista.add(_deLinha(Map<String, Object?>.from(item as Map)));
-      }
-      return lista;
-    }
-
-    final db = await _abrir();
-    final rows = await db.query(
-      'alimento',
-      where: 'nome_busca LIKE ?',
-      whereArgs: ['%$termo%'],
-      orderBy: 'nome_busca',
-      limit: limite,
-    );
-    return rows.map(_deLinha).toList();
+    final achados = [
+      for (final e in await _carregar())
+        if (!e.alimento.semDado.contains('kcal') && e.busca.contains(termo)) e,
+    ]..sort((a, b) => a.busca.compareTo(b.busca));
+    return [for (final e in achados.take(limite)) e.alimento];
   }
 
   Future<Alimento?> porId(int id) async {
-    if (kIsWeb) {
-      final data = await Supabase.instance.client
-          .from(_tabelaSupabase)
-          .select()
-          .eq('id', id)
-          .limit(1);
-      final rows = _normalizarLinhas(data);
-      return rows.isEmpty ? null : _deLinha(rows.first);
+    for (final e in await _carregar()) {
+      if (e.alimento.id == id) return e.alimento;
     }
-
-    final db = await _abrir();
-    final rows = await db.query('alimento', where: 'id = ?', whereArgs: [id]);
-    return rows.isEmpty ? null : _deLinha(rows.first);
+    return null;
   }
 
+  /// Alimentos da mesma categoria, do mais parecido em kcal (por 100 g) para o menos.
   Future<List<Alimento>> substitutos(
     Alimento original, {
     int limite = 5,
   }) async {
     final kcalAlvo = original.por100g.kcal;
-
-    if (kIsWeb) {
-      final dynamic queryBase = Supabase.instance.client
-          .from(_tabelaSupabase)
-          .select()
-          .neq('id', original.id)
-          .not('kcal', 'is', null);
-
-      final dynamic queryFiltrada = original.categoria != null
-          ? queryBase.eq('categoria', original.categoria!)
-          : queryBase;
-
-      final data = await queryFiltrada;
-      final lista = <Alimento>[];
-      for (final item in (data as List<dynamic>)) {
-        lista.add(_deLinha(Map<String, Object?>.from(item as Map)));
-      }
-      lista.sort(
-        (a, b) => (a.por100g.kcal - kcalAlvo)
-            .abs()
-            .compareTo((b.por100g.kcal - kcalAlvo).abs()),
+    final lista = [
+      for (final e in await _carregar())
+        if (e.alimento.id != original.id &&
+            !e.alimento.semDado.contains('kcal') &&
+            (original.categoria == null ||
+                e.alimento.categoria == original.categoria))
+          e.alimento,
+    ]..sort(
+        (a, b) => (a.por100g.kcal - kcalAlvo).abs().compareTo(
+              (b.por100g.kcal - kcalAlvo).abs(),
+            ),
       );
-      return lista.take(limite).toList();
-    }
-
-    final db = await _abrir();
-    final rows = await db.rawQuery(
-      '''
-      SELECT * FROM alimento
-      WHERE categoria = ? AND id != ? AND kcal IS NOT NULL
-      ORDER BY ABS(kcal - ?) ASC
-      LIMIT ?
-    ''',
-      [original.categoria, original.id, kcalAlvo, limite],
-    );
-    return rows.map(_deLinha).toList();
+    return lista.take(limite).toList();
   }
 
+  /// Sugere trocas para [original] na quantidade [gramas], com as mesmas calorias.
   Future<List<Substituicao>> substituir(
     Alimento original,
     double gramas, {
@@ -246,36 +208,15 @@ class TacoDb {
     if (kcalAlvo <= 0) return [];
 
     final usaCategoria = mesmaCategoria && original.categoria != null;
-    late final List rows;
-
-    if (kIsWeb) {
-      final dynamic queryBase = Supabase.instance.client
-          .from(_tabelaSupabase)
-          .select()
-          .neq('id', original.id)
-          .not('kcal', 'is', null)
-          .gt('kcal', 0);
-
-      final dynamic queryFiltrada = usaCategoria
-          ? queryBase.eq('categoria', original.categoria!)
-          : queryBase;
-
-      final data = await queryFiltrada;
-      rows = _normalizarLinhas(data);
-    } else {
-      final db = await _abrir();
-      rows = await db.rawQuery(
-        'SELECT * FROM alimento WHERE id != ? AND kcal IS NOT NULL AND kcal > 0 '
-        '${usaCategoria ? 'AND categoria = ?' : ''}',
-        [original.id, if (usaCategoria) original.categoria],
-      );
-    }
-
     final base = Porcao(original, gramas);
     final resultado = <Substituicao>[];
 
-    for (final r in rows) {
-      final a = _deLinha(r);
+    for (final e in await _carregar()) {
+      final a = e.alimento;
+      if (a.id == original.id) continue;
+      if (a.semDado.contains('kcal') || a.por100g.kcal <= 0) continue;
+      if (usaCategoria && a.categoria != original.categoria) continue;
+
       final g = ((kcalAlvo / a.por100g.kcal * 100) / 5).round() * 5.0;
       if (g < 5) continue;
       final fator = g / gramas;
@@ -341,27 +282,12 @@ class TacoDb {
   }
 
   Future<List<String>> categorias() async {
-    if (kIsWeb) {
-      final data = await Supabase.instance.client
-          .from(_tabelaSupabase)
-          .select('categoria')
-          .not('categoria', 'is', null)
-          .order('categoria', ascending: true);
-      final unicas = <String>{};
-      for (final r in _normalizarLinhas(data)) {
-        final cat = r['categoria'] as String?;
-        if (cat != null && cat.isNotEmpty) {
-          unicas.add(cat);
-        }
-      }
-      return unicas.toList()..sort();
-    }
-
-    final db = await _abrir();
-    final rows = await db.rawQuery(
-      'SELECT DISTINCT categoria FROM alimento WHERE categoria IS NOT NULL ORDER BY categoria',
-    );
-    return rows.map((r) => r['categoria'] as String).toList();
+    final unicas = <String>{
+      for (final e in await _carregar())
+        if (e.alimento.categoria != null && e.alimento.categoria!.isNotEmpty)
+          e.alimento.categoria!,
+    };
+    return unicas.toList()..sort();
   }
 
   Macros somar(List<(Alimento, double)> itens) =>

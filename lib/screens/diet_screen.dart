@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../data.dart';
@@ -76,9 +77,10 @@ class _DietScreenState extends State<DietScreen> {
         loading = false;
       });
     } catch (e) {
+      debugPrint('[Dieta] erro ao carregar: $e');
       if (!mounted) return;
       setState(() {
-        loadError = 'Não foi possível carregar a dieta. Verifique a internet.';
+        loadError = 'Não foi possível carregar a dieta.\n\nDetalhe: $e';
         loading = false;
       });
     }
@@ -156,7 +158,25 @@ class _DietScreenState extends State<DietScreen> {
         child: loading
             ? const Center(child: CircularProgressIndicator())
             : loadError != null
-                ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(loadError!, textAlign: TextAlign.center)))
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(loadError!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: () {
+                            setState(() {
+                              loading = true;
+                              loadError = null;
+                            });
+                            _load();
+                          },
+                          child: const Text('Tentar novamente'),
+                        ),
+                      ]),
+                    ),
+                  )
                 : ListView(padding: const EdgeInsets.all(16), children: [
                     Eyebrow('Plano alimentar de ${widget.patient.name}'),
                     const SizedBox(height: 4),
