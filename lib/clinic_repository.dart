@@ -155,6 +155,65 @@ class ClinicRepository {
     }
   }
 
+  // ---------------- mensagens ----------------
+  /// Nome da nutricionista do paciente (o paciente pode ler o perfil dela).
+  static Future<String?> nutritionistName(String uid) async {
+    final r = await _c.from('perfil').select('nome').eq('id', uid).maybeSingle();
+    final n = ((r?['nome'] as String?) ?? '').trim();
+    return n.isEmpty ? null : n;
+  }
+
+  /// Conversa com [otherUid], da mais antiga para a mais nova.
+  static Future<List<Map<String, dynamic>>> listMessages(String otherUid) async {
+    final rows = await _c
+        .from('mensagem')
+        .select('de_id, para_id, texto, criado_em, lida_em')
+        .or('de_id.eq.$otherUid,para_id.eq.$otherUid')
+        .order('criado_em', ascending: false)
+        .limit(300);
+    return [for (final r in rows.reversed) Map<String, dynamic>.from(r)];
+  }
+
+  /// Últimas mensagens que envolvem quem está logado (para a prévia e as "não lidas").
+  static Future<List<Map<String, dynamic>>> recentMessages() async {
+    final rows = await _c
+        .from('mensagem')
+        .select('de_id, para_id, texto, criado_em, lida_em')
+        .order('criado_em', ascending: false)
+        .limit(300);
+    return [for (final r in rows) Map<String, dynamic>.from(r)];
+  }
+
+  /// Devolve null se enviou, ou a mensagem de erro.
+  static Future<String?> sendMessage(String toUid, String text) async {
+    try {
+      await _c.from('mensagem').insert({'para_id': toUid, 'texto': text});
+      return null;
+    } on PostgrestException catch (e) {
+      debugPrint('[Clinic] sendMessage: ${e.code} ${e.message}');
+      return 'Não foi possível enviar: ${e.message}';
+    } catch (e) {
+      debugPrint('[Clinic] sendMessage falhou: $e');
+      return 'Sem conexão. Tente de novo.';
+    }
+  }
+
+  /// Marca como lidas as mensagens que [otherUid] enviou para mim.
+  static Future<void> markRead(String otherUid) async {
+    final me = AuthService.user?.id;
+    if (me == null) return;
+    try {
+      await _c
+          .from('mensagem')
+          .update({'lida_em': DateTime.now().toUtc().toIso8601String()})
+          .eq('de_id', otherUid)
+          .eq('para_id', me)
+          .filter('lida_em', 'is', null);
+    } catch (e) {
+      debugPrint('[Clinic] markRead falhou: $e');
+    }
+  }
+
   // ---------------- conta ----------------
   /// Perfil do usuário logado. null = a conta não existe mais (foi excluída).
   /// Lança exceção se não deu para consultar (ex.: sem internet).

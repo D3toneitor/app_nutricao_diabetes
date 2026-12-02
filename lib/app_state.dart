@@ -102,6 +102,8 @@ class AppState extends ChangeNotifier {
   void logout() {
     AuthService.signOut();
     if (AuthService.enabled) patients.clear(); // lista de pacientes não fica no aparelho
+    nutritionistUid = null;
+    nutritionistName = null;
     authenticated = false;
     role = Role.patient;
     tab = 0;
@@ -283,10 +285,31 @@ class AppState extends ChangeNotifier {
   /// Id da conta dona dos dados guardados neste aparelho (refeições, glicemia...).
   String? dataOwner;
 
+  /// Nutricionista do paciente (para a aba Mensagens).
+  String? nutritionistUid;
+  String? nutritionistName;
+
+  /// Com quem a pessoa pode conversar (só com Supabase):
+  /// nutricionista -> os pacientes que se cadastraram com o código dela;
+  /// paciente -> a sua nutricionista.
+  List<({String uid, String name})> get chatContacts {
+    if (!AuthService.enabled) return const [];
+    if (role == Role.nutritionist) {
+      return [
+        for (final p in patients)
+          if (p.uid != null) (uid: p.uid!, name: p.name),
+      ];
+    }
+    final u = nutritionistUid;
+    return u == null ? const [] : [(uid: u, name: nutritionistName ?? 'Sua nutricionista')];
+  }
+
   Future<void> _accountRemoved() async {
     await AuthService.signOut();
     _wipePatientData();
     dataOwner = null;
+    nutritionistUid = null;
+    nutritionistName = null;
     patients.clear();
     notice = 'Sua conta foi removida pela nutricionista. Para voltar, peça um novo código de convite.';
     authenticated = false;
@@ -321,6 +344,9 @@ class AppState extends ChangeNotifier {
     try {
       if (r == Role.patient) {
         await Nutrition.instance.setPlan(await ClinicRepository.loadPlan(AuthService.user!.id));
+        // quem é a nutricionista dele (aba Mensagens)
+        nutritionistUid = (await ClinicRepository.perfilStrict())?['nutricionista_id'] as String?;
+        nutritionistName = nutritionistUid == null ? null : await ClinicRepository.nutritionistName(nutritionistUid!);
       } else {
         await _loadPatients();
       }
