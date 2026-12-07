@@ -304,3 +304,35 @@ class HydrationLog {
   factory HydrationLog.fromJson(Map<String, dynamic> j) =>
       HydrationLog(id: j['id'] as int, ml: j['ml'] as int, date: j['date'] as String, time: j['time'] as String);
 }
+
+class Consulta {
+  const Consulta({
+    required this.id,
+    required this.patientName,
+    required this.date,
+    required this.time,
+    required this.typeLabel,
+  });
+
+  final int id;
+  final String patientName;
+  final DateTime date;
+  final String time;
+  final String typeLabel;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'patientName': patientName,
+        'date': date.toIso8601String(),
+        'time': time,
+        'typeLabel': typeLabel,
+      };
+
+  factory Consulta.fromJson(Map<String, dynamic> j) => Consulta(
+        id: (j['id'] as num?)?.toInt() ?? 0,
+        patientName: (j['patientName'] as String?) ?? '',
+        date: DateTime.tryParse((j['date'] as String?) ?? '') ?? DateTime.now(),
+        time: (j['time'] as String?) ?? '',
+        typeLabel: (j['typeLabel'] as String?) ?? '',
+      );
+}

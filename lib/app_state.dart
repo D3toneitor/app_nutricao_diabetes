@@ -42,6 +42,8 @@ class AppState extends ChangeNotifier {
   // ---- Nutricionista ----
   final List<Patient> patients = [...initialPatients];
   final Map<int, Map<String, DietEntry>> _diets = {};
+  final List<Consulta> appointments = [];
+  
 
   // ---- Perfis e configurações ----
   final Map<Role, ProfileInfo> profiles = {
@@ -138,6 +140,12 @@ class AppState extends ChangeNotifier {
   void openChat(String name) {
     messageTarget = name;
     tab = role == Role.patient ? 3 : 1;
+    notifyListeners();
+  }
+
+  //Adiciona consulta
+  void addAppointment(Consulta c) {
+    appointments.add(c);
     notifyListeners();
   }
 

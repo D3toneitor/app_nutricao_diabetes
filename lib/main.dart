@@ -107,9 +107,9 @@ class RootScreen extends StatelessWidget {
               icon: patient
                   ? const Icon(Icons.notifications_none)
                   : Badge(
-                      label: const Text('$clinicalAlertCount'),
+                      label: Text('clinicalAlertCount'),
                       backgroundColor: AppColors.danger,
-                      child: const Icon(Icons.notifications_none),
+                      child: Icon(Icons.notifications_none),
                     ),
             ),
             InkWell(
