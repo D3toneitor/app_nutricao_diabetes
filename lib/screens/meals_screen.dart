@@ -48,7 +48,7 @@ class _MealsScreenState extends State<MealsScreen> {
         const PageHeading(
           eyebrow: 'Plano alimentar',
           title: 'Minhas refeições',
-          subtitle: 'Dieta atualizada pela Dra. Ana Lima.',
+          subtitle: 'Dieta atualizada',
         ),
         Row(
           children: [
@@ -159,7 +159,7 @@ class _MealsScreenState extends State<MealsScreen> {
         children: [
           const Eyebrow('Dieta proposta'),
           const Text(
-            'Somente leitura · por Dra. Ana Lima',
+            'Somente leitura',
             style: TextStyle(fontSize: 11, color: AppColors.muted),
           ),
           const SizedBox(height: 6),

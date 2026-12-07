@@ -42,20 +42,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   // ---- modo demonstração (sem Supabase): igual ao que existia ----
   late final List<_Msg> localMessages = widget.state.role == Role.patient
-      ? [_Msg(false, 'Olá, Marina! Como você se sentiu com o novo plano alimentar?', '09:34'), _Msg(true, 'Olá! Estou me adaptando bem. Gostei muito das opções de lanche.', '09:41')]
-      : [_Msg(false, 'Olá, doutora! Estou me adaptando bem ao novo plano.', '09:34'), _Msg(true, 'Que bom! Vi que seus registros de glicose também estão ótimos.', '09:41')];
+      ? []:[];
 
   List<_Contact> get _demoContacts => widget.state.role == Role.patient
-      ? [
-          (name: 'Dra. Ana Lima', initials: 'AL', preview: 'Que bom! Até amanhã.', time: '09:41', unread: 1, uid: null),
-          (name: 'Equipe Nutri+', initials: 'EQ', preview: 'Seu relatório está disponível.', time: 'Ontem', unread: 0, uid: null),
-        ]
-      : [
-          (name: 'Marina Costa', initials: 'MC', preview: 'Estou me adaptando bem ao novo plano.', time: '09:41', unread: 2, uid: null),
-          (name: 'Clara Oliveira', initials: 'CO', preview: 'Enviei meus registros da semana.', time: '08:20', unread: 1, uid: null),
-          (name: 'Rafael Mendes', initials: 'RM', preview: 'Obrigado pelas novas orientações.', time: 'Ontem', unread: 0, uid: null),
-          (name: 'Paulo Nunes', initials: 'PN', preview: 'Podemos ajustar o jantar?', time: 'Seg', unread: 0, uid: null),
-        ];
+      ? []:[];
 
   // ---- modo real (Supabase) ----
   List<_Msg> messages = [];

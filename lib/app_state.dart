@@ -46,25 +46,25 @@ class AppState extends ChangeNotifier {
   // ---- Perfis e configurações ----
   final Map<Role, ProfileInfo> profiles = {
     Role.patient: const ProfileInfo(
-      name: 'Marina Costa',
-      email: 'marina.costa@email.com',
-      phone: '(11) 98765-4321',
-      birthDate: '14 de setembro de 1988',
-      city: 'São Paulo, SP',
-      detail1: '1,67 m',
-      detail2: '72,4 kg',
-      detail3: '68 kg',
-      diabetes: 'Diabetes Tipo 2',
+      name: '',
+      email: '',
+      phone: '',
+      birthDate: '',
+      city: '',
+      detail1: '',
+      detail2: '',
+      detail3: '',
+      diabetes: '',
     ),
     Role.nutritionist: const ProfileInfo(
-      name: 'Dra. Ana Lima',
-      email: 'ana.lima@nutrimais.com',
-      phone: '(11) 98765-4321',
-      birthDate: '08 de abril de 1985',
-      city: 'São Paulo, SP',
-      detail1: '12345',
-      detail2: 'Nutrição clínica',
-      detail3: 'Seg a Sex, 08h às 18h',
+      name: '',
+      email: '',
+      phone: '',
+      birthDate: '',
+      city: '',
+      detail1: '',
+      detail2: '',
+      detail3: '',
     ),
   };
   final Map<String, Map<String, bool>> settings = {
@@ -83,6 +83,10 @@ class AppState extends ChangeNotifier {
     String phone = '',
     String birthDate = '',
     String city = '',
+    String detail1 = '',
+    String detail2 = '',
+    String detail3 = '',
+    String diabetes = '',
   }) {
     if (creating) {
       profiles[r] = profiles[r]!.copyWith(
@@ -91,6 +95,10 @@ class AppState extends ChangeNotifier {
         phone: phone,
         birthDate: birthDate,
         city: city,
+        detail1: detail1,
+        detail2: detail2,
+        detail3: detail3,
+        diabetes: diabetes,
       );
     }
     role = r;

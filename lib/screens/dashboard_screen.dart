@@ -188,9 +188,9 @@ class DashboardScreen extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Text(
-                    '112',
-                    style: TextStyle(fontSize: 36, fontWeight: FontWeight.w800),
+                  Text(
+                    state.glucoseLogs.isNotEmpty ? '${state.glucoseLogs.first.value}' : '—',
+                    style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(width: 6),
                   const Padding(
@@ -352,39 +352,40 @@ class DashboardScreen extends StatelessWidget {
           ),
         ),
         // Próximo lembrete
-        AppCard(
-          onTap: () => state.setTab(2),
-          child: const Row(
-            children: [
-              IconBubble(Icons.medication_outlined, color: AppColors.purple),
-              SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'PRÓXIMO LEMBRETE',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: AppColors.muted,
-                        fontWeight: FontWeight.w700,
+        if (state.medications.isNotEmpty)
+          AppCard(
+            onTap: () => state.setTab(2),
+            child: Row(
+              children: [
+                IconBubble(Icons.medication_outlined, color: AppColors.purple),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PRÓXIMO LEMBRETE',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: AppColors.muted,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'Metformina',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    Text(
-                      '500mg · Após o jantar',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted),
-                    ),
-                  ],
+                      Text(
+                        state.medications.first.name,
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        '${state.medications.first.dose} · ${state.medications.first.type}',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Text('20:00', style: TextStyle(fontWeight: FontWeight.w800)),
-            ],
+                Text(state.medications.first.time, style: TextStyle(fontWeight: FontWeight.w800)),
+              ],
+            ),
           ),
-        ),
       ],
     );
   }
@@ -437,6 +438,6 @@ String _thousands(int n) =>
 
 /// "Marina Costa" -> "Marina"
 String _firstName(String full) {
-  final p = full.trim().split(RegExp(r'\s+'));
-  return p.first.isEmpty ? 'tudo bem' : p.first;
+  final parts = full.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+  return parts.isEmpty ? 'tudo bem' : parts.first;
 }

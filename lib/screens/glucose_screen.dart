@@ -34,14 +34,20 @@ class _GlucoseScreenState extends State<GlucoseScreen> {
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
+    final logs = state.glucoseLogs;
+    final avgText = logs.isEmpty
+        ? '—'
+        : (logs.map((e) => e.value).reduce((a, b) => a + b) / logs.length).round().toString();
+    final inRangeCount = logs.where((e) => e.value >= 70 && e.value <= 140).length;
+    final targetText = logs.isEmpty ? '—' : ((inRangeCount / logs.length) * 100).round().toString();
     return ListView(padding: const EdgeInsets.all(16), children: [
       const PageHeading(eyebrow: 'Acompanhamento', title: 'Glicose e saúde', subtitle: 'Acompanhe sua glicemia, medicamentos e vitaminas.'),
       FilledButton.icon(onPressed: () => showAddGlucoseSheet(context, state), icon: const Icon(Icons.add), label: const Text('Nova medição')),
       const SizedBox(height: 16),
-      const Row(children: [
-        Expanded(child: _Stat('Média de 7 dias', '118', 'mg/dL', '↓ 4% esta semana')),
+      Row(children: [
+        Expanded(child: _Stat('Média de 7 dias', avgText, 'mg/dL', '')),
         SizedBox(width: 12),
-        Expanded(child: _Stat('Tempo na meta', '86', '%', 'Excelente controle')),
+        Expanded(child: _Stat('Tempo na meta', targetText, '%', '')),
       ]),
       const SizedBox(height: 12),
       AppCard(
