@@ -39,6 +39,32 @@ class AppState extends ChangeNotifier {
   final List<Medication> medications = initialMedications();
   NotificationPrefs notif = NotificationPrefs();
 
+  /// Faixa de glicemia definida pela nutricionista (padrão 70–140).
+  int glucoseMin = 70;
+  int glucoseMax = 140;
+
+  /// Data de criação da conta (acompanhamento).
+  DateTime? accountCreatedAt;
+
+  /// Horário que o paciente escolheu para cada refeição (ex.: 'Almoço' -> '12:30').
+  final Map<String, String> mealTimes = {};
+  static const _defaultTimes = {
+    'Café da manhã': '07:30',
+    'Almoço': '12:00',
+    'Lanche': '16:00',
+    'Jantar': '19:30',
+  };
+
+  /// Horário da refeição: o escolhido pelo paciente, senão o padrão.
+  String mealTime(String key, [String fallback = '']) =>
+      mealTimes[key] ??
+      (fallback.isNotEmpty && fallback != '00:00' ? fallback : (_defaultTimes[key] ?? fallback));
+
+  void setMealTime(String key, String hhmm) {
+    mealTimes[key] = hhmm;
+    notifyListeners();
+  }
+
   // ---- Nutricionista ----
   final List<Patient> patients = [...initialPatients];
   final Map<int, Map<String, DietEntry>> _diets = {};
@@ -293,6 +319,9 @@ class AppState extends ChangeNotifier {
       );
       if (r == Role.patient) _claimLocalData(p['id'] as String);
       _syncOldProfileUp(p, profiles[r]!);
+      glucoseMin = (p['glicemia_min'] as num?)?.toInt() ?? glucoseMin;
+      glucoseMax = (p['glicemia_max'] as num?)?.toInt() ?? glucoseMax;
+      accountCreatedAt = DateTime.tryParse('${p['criado_em']}')?.toLocal() ?? accountCreatedAt;
     }
     await _loadRemoteData(r);
     authenticate(r);
@@ -388,6 +417,7 @@ class AppState extends ChangeNotifier {
         // quem é a nutricionista dele (aba Mensagens)
         nutritionistUid = (await ClinicRepository.perfilStrict())?['nutricionista_id'] as String?;
         nutritionistName = nutritionistUid == null ? null : await ClinicRepository.nutritionistName(nutritionistUid!);
+        await _pullPatientData(migrate: true); // glicemia e refeições registradas
       } else {
         await _loadPatients();
       }
@@ -410,12 +440,18 @@ class AppState extends ChangeNotifier {
     if (!force && _lastPlanRefresh != null && now.difference(_lastPlanRefresh!).inSeconds < 20) return;
     _lastPlanRefresh = now;
     try {
-      if (await ClinicRepository.perfilStrict() == null) {
+      final perfil = await ClinicRepository.perfilStrict();
+      if (perfil == null) {
         await _accountRemoved();
         return;
       }
+      final newMin = (perfil['glicemia_min'] as num?)?.toInt() ?? glucoseMin;
+      final newMax = (perfil['glicemia_max'] as num?)?.toInt() ?? glucoseMax;
+      final limitsChanged = newMin != glucoseMin || newMax != glucoseMax;
+      glucoseMin = newMin;
+      glucoseMax = newMax;
       final plan = await ClinicRepository.loadPlan(AuthService.user!.id);
-      if (await Nutrition.instance.setPlan(plan)) notifyListeners();
+      if (await Nutrition.instance.setPlan(plan) || limitsChanged) notifyListeners();
     } catch (e) {
       debugPrint('[Clinic] refreshPlan falhou: $e');
     }
@@ -448,19 +484,30 @@ class AppState extends ChangeNotifier {
     return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
   }
 
-  Patient _patientFromRow(Map<String, dynamic> r) {
+  Patient _patientFromRow(Map<String, dynamic> r, GlucoseLog? lastGlucose) {
     final uid = r['id'] as String;
     final n = ((r['nome'] as String?) ?? '').trim();
     final shown = n.isEmpty ? ((r['email'] as String?) ?? 'Paciente') : n;
+    String s(Object? v) => (v is String) ? v.trim() : '';
+    final gMin = (r['glicemia_min'] as num?)?.toInt() ?? 70;
+    final gMax = (r['glicemia_max'] as num?)?.toInt() ?? 140;
+    final g = lastGlucose?.value ?? 0;
+    final out = g > 0 && (g < gMin || g > gMax); // fora da faixa da nutricionista
     return Patient(
       id: uid.hashCode & 0x7fffffff,
       name: shown,
       initials: _initialsOf(shown),
-      condition: 'Paciente',
+      condition: s(r['diabetes']).isEmpty ? 'Paciente' : s(r['diabetes']),
       last: 'Cadastro em ${_fmtDate(r['criado_em'])}',
-      glucose: 0,
-      status: 'Ativo',
+      glucose: g,
+      status: out ? 'Atenção' : 'Ativo',
       uid: uid,
+      glicMin: gMin,
+      glicMax: gMax,
+      height: s(r['detalhe1']),
+      weight: s(r['detalhe2']),
+      diabetes: s(r['diabetes']),
+      createdAt: DateTime.tryParse('${r['criado_em']}')?.toLocal(),
     );
   }
 
@@ -483,8 +530,14 @@ class AppState extends ChangeNotifier {
   Future<void> _loadPatients() async {
     final rows = await ClinicRepository.listPatients();
     final invites = await ClinicRepository.listInvites();
+    Map<String, GlucoseLog> lastGlucose = {};
+    try {
+      lastGlucose = await ClinicRepository.lastGlucoseOfMyPatients();
+    } catch (e) {
+      debugPrint('[Clinic] última glicemia indisponível (rodou o supabase_pacote2.sql?): $e');
+    }
     final list = <Patient>[
-      for (final r in rows) _patientFromRow(r),
+      for (final r in rows) _patientFromRow(r, lastGlucose[r['id'] as String]),
       for (final i in invites) _inviteAsPatient(i),
     ];
     patients
@@ -546,6 +599,26 @@ class AppState extends ChangeNotifier {
     return err;
   }
 
+  /// Glicemia e refeições registradas por um paciente (vistas pela nutricionista).
+  Future<({List<GlucoseLog> glucose, List<FoodLog> foods})> loadPatientData(Patient p) async {
+    if (!AuthService.enabled || p.uid == null) {
+      return (glucose: List<GlucoseLog>.of(glucoseLogs), foods: List<FoodLog>.of(foodLogs)); // demonstração
+    }
+    return (
+      glucose: await ClinicRepository.listGlucose(p.uid!),
+      foods: await ClinicRepository.listFoodLogs(p.uid!),
+    );
+  }
+
+  /// A nutricionista muda a faixa de glicemia do paciente. Devolve null se deu certo, ou o erro.
+  Future<String?> setPatientThresholds(Patient p, int min, int max) async {
+    if (min < 40 || max > 400 || min >= max) return 'Valores inválidos: o mínimo precisa ser menor que o máximo.';
+    if (!AuthService.enabled || p.uid == null) return 'Disponível só com o Supabase ligado.';
+    final err = await ClinicRepository.setThresholds(p.uid!, min, max);
+    if (err == null) await reloadPatients();
+    return err;
+  }
+
   /// Dieta de um paciente (lida pela nutricionista na tela de dieta).
   Future<Map<String, List<PlanItem>>> loadPatientPlan(Patient p) async {
     if (!AuthService.enabled || p.uid == null) return Nutrition.instance.currentPlan;
@@ -583,20 +656,70 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- Sincronização dos registros do paciente com o servidor ----
+  int _pending = 0;
+
+  /// Envia um registro; quando não há mais nada pendente, busca tudo de novo
+  /// (assim os ids locais viram os ids do servidor).
+  Future<void> _push(Future<String?> Function() send) async {
+    if (!AuthService.enabled || role != Role.patient) return;
+    _pending++;
+    try {
+      final err = await send();
+      if (err != null) debugPrint('[Clinic] $err');
+    } finally {
+      _pending--;
+    }
+    if (_pending == 0) await _pullPatientData();
+  }
+
+  /// Busca no servidor a glicemia e as refeições registradas pelo paciente.
+  /// [migrate]: contas antigas que só tinham dados no aparelho enviam o que já existe.
+  Future<void> _pullPatientData({bool migrate = false}) async {
+    final uid = AuthService.user?.id;
+    if (uid == null) return;
+    try {
+      var g = await ClinicRepository.listGlucose(uid);
+      var f = await ClinicRepository.listFoodLogs(uid);
+      if (migrate && g.isEmpty && f.isEmpty && dataOwner == uid && (glucoseLogs.isNotEmpty || foodLogs.isNotEmpty)) {
+        for (final x in glucoseLogs.reversed) {
+          await ClinicRepository.addGlucose(x);
+        }
+        for (final x in foodLogs) {
+          await ClinicRepository.addFoodLog(x);
+        }
+        g = await ClinicRepository.listGlucose(uid);
+        f = await ClinicRepository.listFoodLogs(uid);
+      }
+      glucoseLogs
+        ..clear()
+        ..addAll(g);
+      foodLogs
+        ..clear()
+        ..addAll(f);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[Clinic] não foi possível buscar glicemia/refeições (rodou o supabase_pacote2.sql?): $e');
+    }
+  }
+
   void addFood(FoodLog f) {
     foodLogs.add(f);
     notifyListeners();
+    _push(() => ClinicRepository.addFoodLog(f));
   }
 
   /// Exclui um alimento já registrado (ex.: registrou errado).
   void removeFood(int id) {
     foodLogs.removeWhere((f) => f.id == id);
     notifyListeners();
+    if (AuthService.enabled && role == Role.patient) ClinicRepository.deleteFoodLog(id);
   }
 
   void addGlucose(GlucoseLog g) {
     glucoseLogs.insert(0, g);
     notifyListeners();
+    _push(() => ClinicRepository.addGlucose(g));
   }
 
   void addMedication(Medication m) {
@@ -711,6 +834,10 @@ class AppState extends ChangeNotifier {
     'settings': settings,
     'notif': notif.toJson(),
     'dataOwner': dataOwner,
+    'mealTimes': mealTimes,
+    'glucoseMin': glucoseMin,
+    'glucoseMax': glucoseMax,
+    'accountCreatedAt': accountCreatedAt?.toIso8601String(),
   };
 
   void _restore() {
@@ -722,6 +849,10 @@ class AppState extends ChangeNotifier {
       role = j['role'] == 'nutritionist' ? Role.nutritionist : Role.patient;
       water = (j['water'] as num?)?.toDouble() ?? water;
       dataOwner = j['dataOwner'] as String?;
+      glucoseMin = (j['glucoseMin'] as num?)?.toInt() ?? glucoseMin;
+      glucoseMax = (j['glucoseMax'] as num?)?.toInt() ?? glucoseMax;
+      accountCreatedAt = DateTime.tryParse((j['accountCreatedAt'] as String?) ?? '');
+      (j['mealTimes'] as Map?)?.forEach((k, v) => mealTimes['$k'] = '$v');
 
       List<T> list<T>(String k, T Function(Map<String, dynamic>) f) =>
           (j[k] as List)

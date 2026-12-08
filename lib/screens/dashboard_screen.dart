@@ -7,6 +7,7 @@ import '../widgets/common.dart';
 import '../widgets/confetti.dart';
 import '../widgets/glucose_chart.dart';
 import '../widgets/sheets.dart';
+import 'glucose_screen.dart';
 import '../nutrition.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -41,12 +42,17 @@ class DashboardScreen extends StatelessWidget {
     final today = dateKey(DateTime.now());
     // Meta do dia = soma do plano (TACO). Consumido = o que foi registrado hoje.
     final goal = Nutrition.instance.dayMacros();
+    final goalFiber = Nutrition.instance.dayMicros().fibra;
     final goalKcal = goal.kcal.round();
     final todays = state.foodLogs.where((f) => f.date == today).toList();
     final eaten = todays.fold<int>(0, (s, f) => s + f.kcal);
     final eatenP = todays.fold<double>(0, (s, f) => s + f.protein);
     final eatenC = todays.fold<double>(0, (s, f) => s + f.carbs);
     final eatenG = todays.fold<double>(0, (s, f) => s + f.fat);
+    final eatenF = todays.fold<double>(0, (s, f) => s + f.fiber);
+    final lastG = state.glucoseLogs.isNotEmpty ? state.glucoseLogs.first.value : null;
+    final gHigh = lastG != null && lastG > state.glucoseMax;
+    final gLow = lastG != null && lastG < state.glucoseMin;
     final ratio = goalKcal == 0
         ? 0.0
         : (eaten / goalKcal).clamp(0.0, 1.0).toDouble();
@@ -149,6 +155,12 @@ class DashboardScreen extends StatelessWidget {
                           goal.gordura,
                           AppColors.purple,
                         ),
+                        _Macro(
+                          'Fibras',
+                          eatenF,
+                          goalFiber,
+                          AppColors.teal,
+                        ),
                       ],
                     ),
                   ),
@@ -179,7 +191,15 @@ class DashboardScreen extends StatelessWidget {
                     ),
                   ),
                   TextButton(
-                    onPressed: () => state.setTab(2),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => GlucoseHistoryScreen(
+                          logs: state.glucoseLogs,
+                          min: state.glucoseMin,
+                          max: state.glucoseMax,
+                        ),
+                      ),
+                    ),
                     child: const Text('Histórico'),
                   ),
                 ],
@@ -201,19 +221,20 @@ class DashboardScreen extends StatelessWidget {
                     ),
                   ),
                   const Spacer(),
-                  Chip(
-                    label: const Text('Na meta'),
-                    backgroundColor: AppColors.mint,
-                    side: BorderSide.none,
-                    labelStyle: const TextStyle(
-                      color: AppColors.teal,
-                      fontWeight: FontWeight.w700,
+                  if (lastG != null)
+                    Chip(
+                      label: Text(gHigh ? 'Acima da meta' : (gLow ? 'Abaixo da meta' : 'Na meta')),
+                      backgroundColor: (gHigh || gLow) ? AppColors.warn.withValues(alpha: .15) : AppColors.mint,
+                      side: BorderSide.none,
+                      labelStyle: TextStyle(
+                        color: (gHigh || gLow) ? AppColors.warn : AppColors.teal,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: 10),
-              GlucoseHistoryChart(logs: state.glucoseLogs, height: 150),
+              GlucoseHistoryChart(logs: state.glucoseLogs, height: 150, min: state.glucoseMin, max: state.glucoseMax),
             ],
           ),
         ),
@@ -254,7 +275,7 @@ class DashboardScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${m.key} · ${m.time}',
+                        '${m.key} · ${state.mealTime(m.key, m.time)}',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.muted,

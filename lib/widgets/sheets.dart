@@ -67,6 +67,14 @@ void showSubstituteSheet(
   ),
 );
 
+/// Troca a refeição inteira: mostra a nova refeição, item a item, com as quantidades.
+void showSubstituteMealSheet(
+  BuildContext context,
+  AppState state, {
+  required String meal,
+  required String date,
+}) => _openSheet(context, _SubstituteMeal(state: state, meal: meal, date: date));
+
 void showAddGlucoseSheet(BuildContext context, AppState state) =>
     _openSheet(context, _GlucoseForm(state: state));
 
@@ -208,7 +216,7 @@ class _FoodFormState extends State<_FoodForm> {
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(r.nome),
+                title: Text(semVirgula(r.nome)),
                 subtitle: Text('${fmtNum(r.por100g.kcal, 0)} kcal por 100 g'),
                 onTap: () => setState(() {
                   selected = r;
@@ -228,7 +236,7 @@ class _FoodFormState extends State<_FoodForm> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(
-                a.nome,
+                semVirgula(a.nome),
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               subtitle: Text('${fmtNum(a.por100g.kcal, 0)} kcal por 100 g'),
@@ -256,7 +264,7 @@ class _FoodFormState extends State<_FoodForm> {
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
             ),
             Text(
-              'Proteína ${fmtNum(m.proteina)} g · Carboidrato ${fmtNum(m.carbo)} g · Gordura ${fmtNum(m.gordura)} g',
+              'Proteína ${fmtNum(m.proteina)} g · Carboidrato ${fmtNum(m.carbo)} g · Gordura ${fmtNum(m.gordura)} g · Fibra ${fmtNum(Porcao(a!, g!).micros.fibra)} g',
               style: const TextStyle(fontSize: 12, color: AppColors.muted),
             ),
             if (a != null && a.incompleto)
@@ -281,17 +289,19 @@ class _FoodFormState extends State<_FoodForm> {
                         if (!_key.currentState!.validate()) return;
                         final gg = _g!;
                         final mm = Porcao(a, gg).macros;
+                        final fibra = Porcao(a, gg).micros.fibra;
                         widget.state.addFood(
                           FoodLog(
                             id: DateTime.now().millisecondsSinceEpoch,
                             meal: meal,
-                            name: a.nome,
+                            name: semVirgula(a.nome),
                             amount: '${fmtGramas(gg)} g',
                             kcal: mm.kcal.round(),
                             date: widget.date,
                             protein: mm.proteina,
                             carbs: mm.carbo,
                             fat: mm.gordura,
+                            fiber: fibra,
                             tacoId: a.id,
                             grams: gg,
                             replaces: widget.replaces,
@@ -369,7 +379,7 @@ class _SubstituteListState extends State<_SubstituteList> {
       date: widget.date,
       alimento: a,
       gramas: gramas,
-      replaces: widget.original.nome,
+      replaces: semVirgula(widget.original.nome),
     );
   }
 
@@ -383,7 +393,7 @@ class _SubstituteListState extends State<_SubstituteList> {
       contentPadding: EdgeInsets.zero,
       isThreeLine: true,
       title: Text(
-        '${a.nome} · ${fmtGramas(s.porcao.gramas)} g',
+        '${semVirgula(a.nome)} · ${fmtGramas(s.porcao.gramas)} g',
         style: const TextStyle(fontWeight: FontWeight.w700),
       ),
       subtitle: Text(
@@ -404,7 +414,7 @@ class _SubstituteListState extends State<_SubstituteList> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SheetTitle('Substituir ${widget.original.nome}'),
+        _SheetTitle('Substituir ${semVirgula(widget.original.nome)}'),
         Text(
           'Dieta: ${fmtGramas(widget.grams)} g · ${fmtNum(bm.kcal, 0)} kcal · P ${fmtNum(bm.proteina)} g · C ${fmtNum(bm.carbo)} g · G ${fmtNum(bm.gordura)} g',
           style: const TextStyle(fontSize: 12, color: AppColors.muted),
@@ -464,7 +474,7 @@ class _SubstituteListState extends State<_SubstituteList> {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: Text(r.nome),
+            title: Text(semVirgula(r.nome)),
             subtitle: Text('${fmtNum(r.por100g.kcal, 0)} kcal por 100 g'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _escolher(r),
@@ -555,14 +565,11 @@ class _GlucoseFormState extends State<_GlucoseForm> {
             FilledButton(
               onPressed: () {
                 if (!_key.currentState!.validate()) return;
-                final now = TimeOfDay.now();
                 widget.state.addGlucose(
-                  GlucoseLog(
+                  GlucoseLog.now(
                     id: DateTime.now().millisecondsSinceEpoch,
                     value: int.parse(value.text),
                     context: ctx,
-                    time:
-                        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',
                   ),
                 );
                 Navigator.pop(context);
@@ -766,4 +773,138 @@ class _WaterFormState extends State<_WaterForm> {
       ],
     ),
   );
+}
+
+
+/// Refeição completa substituta: cada item da dieta é trocado por um alimento
+/// da mesma categoria com as mesmas calorias (taco.substituir).
+class _SubstituteMeal extends StatefulWidget {
+  const _SubstituteMeal({required this.state, required this.meal, required this.date});
+  final AppState state;
+  final String meal, date;
+  @override
+  State<_SubstituteMeal> createState() => _SubstituteMealState();
+}
+
+class _SubstituteMealState extends State<_SubstituteMeal> {
+  List<Porcao> original = [];
+  List<List<Substituicao>>? options; // sugestões de cada item
+  int pick = 0; // qual sugestão está sendo mostrada
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    original = Nutrition.instance.portions(widget.meal);
+    final r = <List<Substituicao>>[];
+    for (final p in original) {
+      r.add(await Nutrition.instance.taco.substituir(p.alimento, p.gramas, limite: 5));
+    }
+    if (!mounted) return;
+    setState(() => options = r);
+  }
+
+  /// Porção nova do item [i] (ou null se não há troca equivalente).
+  Porcao? _novo(int i) {
+    final o = options![i];
+    return o.isEmpty ? null : o[pick % o.length].porcao;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final opts = options;
+    if (opts == null) {
+      return const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator()));
+    }
+    if (original.isEmpty) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const _SheetTitle('Substituir a refeição completa'),
+        const Text('Sua nutricionista ainda não montou esta refeição.', style: TextStyle(color: AppColors.muted)),
+      ]);
+    }
+    var kcalOld = 0.0, kcalNew = 0.0, p = 0.0, c = 0.0, g = 0.0, f = 0.0;
+    for (var i = 0; i < original.length; i++) {
+      final n = _novo(i) ?? original[i];
+      kcalOld += original[i].macros.kcal;
+      kcalNew += n.macros.kcal;
+      p += n.macros.proteina;
+      c += n.macros.carbo;
+      g += n.macros.gordura;
+      f += n.micros.fibra;
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const _SheetTitle('Substituir a refeição completa'),
+      Text('Nova refeição · sugestão ${pick + 1}', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+      const SizedBox(height: 8),
+      for (var i = 0; i < original.length; i++) ...[
+        Builder(builder: (_) {
+          final n = _novo(i);
+          final shown = n ?? original[i];
+          return ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(semVirgula(shown.alimento.nome), style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(
+              n == null
+                  ? 'Sem troca equivalente: mantém o item da dieta'
+                  : 'No lugar de ${semVirgula(original[i].alimento.nome)} (${fmtGramas(original[i].gramas)} g)',
+              style: const TextStyle(fontSize: 11),
+            ),
+            trailing: Text(
+              '${fmtGramas(shown.gramas)} g\n${fmtNum(shown.macros.kcal, 0)} kcal',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          );
+        }),
+        const Divider(height: 1),
+      ],
+      const SizedBox(height: 10),
+      Text(
+        '${fmtNum(kcalNew, 0)} kcal (dieta: ${fmtNum(kcalOld, 0)} kcal)',
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+      ),
+      Text(
+        'Proteína ${fmtNum(p)} g · Carboidrato ${fmtNum(c)} g · Gordura ${fmtNum(g)} g · Fibra ${fmtNum(f)} g',
+        style: const TextStyle(fontSize: 12, color: AppColors.muted),
+      ),
+      const SizedBox(height: 14),
+      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        TextButton(onPressed: () => setState(() => pick++), child: const Text('Outra sugestão')),
+        const SizedBox(width: 4),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        const SizedBox(width: 4),
+        FilledButton(
+          onPressed: () {
+            var t = DateTime.now().millisecondsSinceEpoch;
+            for (var i = 0; i < original.length; i++) {
+              final n = _novo(i);
+              final porcao = n ?? original[i];
+              final m = porcao.macros;
+              widget.state.addFood(FoodLog(
+                id: t++,
+                meal: widget.meal,
+                name: semVirgula(porcao.alimento.nome),
+                amount: '${fmtGramas(porcao.gramas)} g',
+                kcal: m.kcal.round(),
+                date: widget.date,
+                protein: m.proteina,
+                carbs: m.carbo,
+                fat: m.gordura,
+                fiber: porcao.micros.fibra,
+                tacoId: porcao.alimento.id,
+                grams: porcao.gramas,
+                replaces: n == null ? null : semVirgula(original[i].alimento.nome),
+              ));
+            }
+            Navigator.pop(context);
+          },
+          child: const Text('Registrar refeição'),
+        ),
+      ]),
+    ]);
+  }
 }

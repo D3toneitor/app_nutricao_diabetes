@@ -4,22 +4,65 @@ class GlucoseLog {
     required this.value,
     required this.context,
     required this.time,
+    this.at,
   });
   final int id;
   final int value;
   final String context;
-  final String time;
+  final String time; // HH:mm
+  final DateTime? at; // data e hora da medição (registros antigos não têm)
+
+  /// "08/12/2026 · 14:30" (ou só a hora, nos registros antigos).
+  String get whenText {
+    final d = at;
+    if (d == null) return time;
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year} · $time';
+  }
+
+  /// "08/12" (vazio nos registros antigos).
+  String get dayText {
+    final d = at;
+    if (d == null) return '';
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+  }
+
+  /// Agora, com data e hora.
+  factory GlucoseLog.now({required int id, required int value, required String context}) {
+    final n = DateTime.now();
+    return GlucoseLog(
+      id: id,
+      value: value,
+      context: context,
+      time: '${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')}',
+      at: n,
+    );
+  }
+
+  /// Linha da tabela `glicemia` do Supabase.
+  factory GlucoseLog.fromRow(Map<String, dynamic> r) {
+    final d = DateTime.tryParse('${r['medido_em']}')?.toLocal() ?? DateTime.now();
+    return GlucoseLog(
+      id: (r['id'] as num).toInt(),
+      value: (r['valor'] as num).toInt(),
+      context: (r['contexto'] as String?) ?? '',
+      time: '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}',
+      at: d,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'value': value,
     'context': context,
     'time': time,
+    'at': at?.toIso8601String(),
   };
   factory GlucoseLog.fromJson(Map<String, dynamic> j) => GlucoseLog(
     id: j['id'] as int,
     value: j['value'] as int,
     context: j['context'] as String,
     time: j['time'] as String,
+    at: DateTime.tryParse((j['at'] as String?) ?? ''),
   );
 }
 
@@ -34,6 +77,7 @@ class FoodLog {
     this.protein = 0,
     this.carbs = 0,
     this.fat = 0,
+    this.fiber = 0,
     this.tacoId,
     this.grams,
     this.replaces,
@@ -47,6 +91,7 @@ class FoodLog {
   final double protein; // g
   final double carbs; // g
   final double fat; // g
+  final double fiber; // g
   final int? tacoId; // id do alimento na TACO
   final double? grams; // quantidade em gramas
   final String? replaces; // item da dieta que este registro substituiu
@@ -60,10 +105,28 @@ class FoodLog {
     'protein': protein,
     'carbs': carbs,
     'fat': fat,
+    'fiber': fiber,
     'tacoId': tacoId,
     'grams': grams,
     'replaces': replaces,
   };
+  /// Linha da tabela `refeicao_registro` do Supabase.
+  factory FoodLog.fromRow(Map<String, dynamic> r) => FoodLog(
+    id: (r['id'] as num).toInt(),
+    meal: r['refeicao'] as String,
+    name: r['nome'] as String,
+    amount: (r['quantidade'] as String?) ?? '',
+    kcal: (r['kcal'] as num?)?.toInt() ?? 0,
+    date: '${r['data']}'.substring(0, 10),
+    protein: (r['proteina'] as num?)?.toDouble() ?? 0,
+    carbs: (r['carbo'] as num?)?.toDouble() ?? 0,
+    fat: (r['gordura'] as num?)?.toDouble() ?? 0,
+    fiber: (r['fibra'] as num?)?.toDouble() ?? 0,
+    tacoId: (r['taco_id'] as num?)?.toInt(),
+    grams: (r['gramas'] as num?)?.toDouble(),
+    replaces: r['substitui'] as String?,
+  );
+
   factory FoodLog.fromJson(Map<String, dynamic> j) => FoodLog(
     id: j['id'] as int,
     meal: j['meal'] as String,
@@ -74,6 +137,7 @@ class FoodLog {
     protein: (j['protein'] as num?)?.toDouble() ?? 0,
     carbs: (j['carbs'] as num?)?.toDouble() ?? 0,
     fat: (j['fat'] as num?)?.toDouble() ?? 0,
+    fiber: (j['fiber'] as num?)?.toDouble() ?? 0,
     tacoId: j['tacoId'] as int?,
     grams: (j['grams'] as num?)?.toDouble(),
     replaces: j['replaces'] as String?,
@@ -147,7 +211,17 @@ class Patient {
     required this.status,
     this.uid,
     this.inviteCode,
+    this.glicMin = 70,
+    this.glicMax = 140,
+    this.height = '',
+    this.weight = '',
+    this.diabetes = '',
+    this.createdAt,
   });
+  final int glicMin; // limiares de glicemia definidos pela nutricionista
+  final int glicMax;
+  final String height, weight, diabetes; // do perfil do paciente
+  final DateTime? createdAt; // criação da conta do paciente
   final int id;
   final String name;
   final String initials;
@@ -167,6 +241,12 @@ class Patient {
     'last': last,
     'glucose': glucose,
     'status': status,
+    'glicMin': glicMin,
+    'glicMax': glicMax,
+    'height': height,
+    'weight': weight,
+    'diabetes': diabetes,
+    'createdAt': createdAt?.toIso8601String(),
   };
   factory Patient.fromJson(Map<String, dynamic> j) => Patient(
     id: j['id'] as int,
@@ -178,6 +258,12 @@ class Patient {
     status: j['status'] as String,
     uid: j['uid'] as String?,
     inviteCode: j['inviteCode'] as String?,
+    glicMin: (j['glicMin'] as num?)?.toInt() ?? 70,
+    glicMax: (j['glicMax'] as num?)?.toInt() ?? 140,
+    height: (j['height'] as String?) ?? '',
+    weight: (j['weight'] as String?) ?? '',
+    diabetes: (j['diabetes'] as String?) ?? '',
+    createdAt: DateTime.tryParse((j['createdAt'] as String?) ?? ''),
   );
 }
 

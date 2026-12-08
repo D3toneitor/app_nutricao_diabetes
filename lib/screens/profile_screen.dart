@@ -21,7 +21,7 @@ class ProfileScreen extends StatelessWidget {
         ? '?'
         : (parts.length == 1 ? parts.first[0] : '${parts.first[0]}${parts.last[0]}').toUpperCase();
     final details = patient
-        ? [('Altura', p.detail1.isEmpty ? '—' : p.detail1), ('Peso atual', p.detail2.isEmpty ? '—' : p.detail2), ('Meta de peso', p.detail3.isEmpty ? '—' : p.detail3), ('IMC', bmiText(p.detail1, p.detail2)),]
+        ? [('Altura', p.detail1.isEmpty ? '—' : p.detail1), ('Peso atual', p.detail2.isEmpty ? '—' : p.detail2), ('Meta de peso', p.detail3.isEmpty ? '—' : p.detail3), ('IMC', bmiText(p.detail1, p.detail2)), ('Acompanhamento desde', _since(state.accountCreatedAt)),]
         : [('CRN', p.detail1.isEmpty ? '—' : p.detail1), ('Especialidade', p.detail2.isEmpty ? '—' : p.detail2), ('Pacientes ativos', '${state.activePatients}'), ('Atendimentos', p.detail3.isEmpty ? '—' : p.detail3),];
 
     return ListView(padding: const EdgeInsets.all(16), children: [
@@ -107,6 +107,11 @@ class ProfileScreen extends StatelessWidget {
     ]);
   }
 }
+
+/// Data de criação da conta, como dd/mm/aaaa.
+String _since(DateTime? d) => d == null
+    ? '—'
+    : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
 class _InfoCard extends StatelessWidget {
   const _InfoCard(this.title, this.rows);

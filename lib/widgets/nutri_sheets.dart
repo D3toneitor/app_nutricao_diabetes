@@ -279,10 +279,16 @@ class _AddAppointmentFormState extends State<_AddAppointmentForm> {
   }
 }
 
+/// Paciente em alerta: marcado como Atenção, ou última glicemia fora da faixa
+/// que a nutricionista definiu para ele.
+bool _isAlert(Patient p) =>
+    p.status.toLowerCase().contains('aten') ||
+    (p.glucose > 0 && (p.glucose > p.glicMax || p.glucose < p.glicMin));
+
 // ---------- Pacientes que precisam de atenção ----------
 void showAttentionSheet(BuildContext context, AppState state) {
   final attentionPatients = state.patients
-      .where((p) => p.status.toLowerCase().contains('aten') || p.glucose > 140)
+      .where((p) => _isAlert(p))
       .toList();
 
   _sheet(
@@ -301,8 +307,8 @@ void showAttentionSheet(BuildContext context, AppState state) {
             leading: InitialsAvatar(p.initials),
             title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
             subtitle: Text(
-              p.glucose > 140
-                  ? 'Última glicemia: ${p.glucose} mg/dL (acima da meta)'
+              (p.glucose > p.glicMax || (p.glucose > 0 && p.glucose < p.glicMin))
+                  ? 'Última glicemia: ${p.glucose} mg/dL (${p.glucose > p.glicMax ? 'acima' : 'abaixo'} da meta ${p.glicMin}–${p.glicMax})'
                   : p.condition,
             ),
           ),
@@ -312,12 +318,12 @@ void showAttentionSheet(BuildContext context, AppState state) {
 
 // ---------- Sino: alertas clínicos ----------
 int clinicalAlertCountFor(AppState state) => state.patients
-    .where((p) => p.status.toLowerCase().contains('aten') || p.glucose > 140)
+    .where((p) => _isAlert(p))
     .length;
 
 void showClinicalAlertsSheet(BuildContext context, AppState state) {
   final alerts = state.patients
-      .where((p) => p.status.toLowerCase().contains('aten') || p.glucose > 140)
+      .where((p) => _isAlert(p))
       .toList();
 
   _sheet(

@@ -8,6 +8,7 @@ import '../taco_db.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/sheets.dart';
+import 'meal_history_screen.dart';
 
 class MealsScreen extends StatefulWidget {
   const MealsScreen({super.key, required this.state});
@@ -71,8 +72,44 @@ class _MealsScreenState extends State<MealsScreen> {
         ),
         const SizedBox(height: 12),
         for (final m in meals) _mealCard(context, state, m, selectedDate),
+        AppCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Eyebrow('Histórico'),
+            const Text('Refeições registradas', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 6),
+            if (state.foodLogs.isEmpty)
+              const Text('Nada registrado ainda.', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            for (final f in _recent(state.foodLogs))
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                subtitle: Text('${f.meal} · ${f.date.split('-').reversed.join('/')} · ${f.amount}', style: const TextStyle(fontSize: 11)),
+                trailing: Text('${f.kcal} kcal', style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.teal, fontSize: 12)),
+              ),
+            if (state.foodLogs.isNotEmpty)
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => MealHistoryScreen(logs: state.foodLogs)),
+                  ),
+                  child: const Text('Ver histórico completo'),
+                ),
+              ),
+          ]),
+        ),
       ],
     );
+  }
+
+  /// Últimos 5 registros (mais recentes primeiro).
+  List<FoodLog> _recent(List<FoodLog> logs) {
+    final l = List<FoodLog>.of(logs)..sort((a, b) {
+        final c = b.date.compareTo(a.date);
+        return c != 0 ? c : b.id.compareTo(a.id);
+      });
+    return l.take(5).toList();
   }
 
   Widget _dayChip(int off) {
@@ -80,7 +117,10 @@ class _MealsScreenState extends State<MealsScreen> {
     final isSel = off == selected;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => selected = off),
+        onTap: () => setState(() {
+          selected = off;
+          center = off; // o dia tocado vira o do meio
+        }),
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 2),
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -112,6 +152,19 @@ class _MealsScreenState extends State<MealsScreen> {
     );
   }
 
+  /// Escolher outro horário para a refeição.
+  Future<void> _pickTime(BuildContext context, AppState state, Meal m) async {
+    final cur = state.mealTime(m.key, m.time).split(':');
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: int.tryParse(cur[0]) ?? 8, minute: int.tryParse(cur.length > 1 ? cur[1] : '0') ?? 0),
+    );
+    if (picked == null) return;
+    final hh = picked.hour.toString().padLeft(2, '0');
+    final mm = picked.minute.toString().padLeft(2, '0');
+    state.setMealTime(m.key, '$hh:$mm');
+  }
+
   /// Exclui um registro de consumo (com opção de desfazer).
   void _deleteFood(BuildContext context, AppState state, FoodLog f) {
     state.removeFood(f.id);
@@ -138,7 +191,7 @@ class _MealsScreenState extends State<MealsScreen> {
     final consumed = added.fold<int>(0, (s, f) => s + f.kcal);
     final replaced = <String>{
       for (final f in added)
-        if (f.replaces != null) f.replaces!,
+        if (f.replaces != null) semVirgula(f.replaces!),
     };
     return Card(
       child: ExpansionTile(
@@ -147,7 +200,7 @@ class _MealsScreenState extends State<MealsScreen> {
         collapsedShape: const Border(),
         leading: IconBubble(Icons.restaurant, color: mealColor(m.color)),
         title: Text(
-          '${m.key} · ${m.time}',
+          '${m.key} · ${state.mealTime(m.key, m.time)}',
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         subtitle: Text(
@@ -157,6 +210,15 @@ class _MealsScreenState extends State<MealsScreen> {
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 32)),
+              onPressed: () => _pickTime(context, state, m),
+              icon: const Icon(Icons.schedule, size: 16),
+              label: Text('Horário: ${state.mealTime(m.key, m.time)} · ajustar', style: const TextStyle(fontSize: 12)),
+            ),
+          ),
           const Eyebrow('Dieta proposta'),
           const Text(
             'Somente leitura',
@@ -176,7 +238,7 @@ class _MealsScreenState extends State<MealsScreen> {
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(
                 children: [
-                  Expanded(child: Text(p.alimento.nome)),
+                  Expanded(child: Text(semVirgula(p.alimento.nome))),
                   Text(
                     '${fmtGramas(p.gramas)} g · ${fmtNum(p.macros.kcal, 0)} kcal',
                     style: const TextStyle(
@@ -213,11 +275,11 @@ class _MealsScreenState extends State<MealsScreen> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: Text(
-                    p.alimento.nome,
+                    semVirgula(p.alimento.nome),
                     style: const TextStyle(fontSize: 13),
                   ),
                   subtitle: Text(
-                    '${fmtGramas(p.gramas)} g · ${fmtNum(p.macros.kcal, 0)} kcal${replaced.contains(p.alimento.nome) ? ' · já substituído' : ''}',
+                    '${fmtGramas(p.gramas)} g · ${fmtNum(p.macros.kcal, 0)} kcal${replaced.contains(semVirgula(p.alimento.nome)) ? ' · já substituído' : ''}',
                     style: const TextStyle(fontSize: 11),
                   ),
                   trailing: const Icon(
@@ -278,36 +340,21 @@ class _MealsScreenState extends State<MealsScreen> {
                 ),
               ),
           ],
-          ExpansionTile(
+          ListTile(
             dense: true,
-            tilePadding: EdgeInsets.zero,
-            shape: const Border(),
-            collapsedShape: const Border(),
+            contentPadding: EdgeInsets.zero,
             title: const Text(
               'Substituir a refeição completa',
               style: TextStyle(fontSize: 13, color: AppColors.teal),
             ),
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final alt in m.alternatives)
-                      ActionChip(
-                        label: Text(alt),
-                        onPressed: () => showAddFoodSheet(
-                          context,
-                          state,
-                          meal: m.key,
-                          food: alt,
-                          date: date,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+            subtitle: const Text(
+              'Mostra a nova refeição com as quantidades de cada item.',
+              style: TextStyle(fontSize: 11),
+            ),
+            trailing: const Icon(Icons.swap_horiz, size: 18, color: AppColors.teal),
+            onTap: portions.isEmpty
+                ? null
+                : () => showSubstituteMealSheet(context, state, meal: m.key, date: date),
           ),
           const SizedBox(height: 8),
           FilledButton.tonalIcon(

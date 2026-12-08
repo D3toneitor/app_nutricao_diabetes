@@ -173,10 +173,18 @@ class GlucoseSparkline extends StatelessWidget {
 
 /// Gráfico das últimas medições, com eixo Y (mg/dL), eixo X (horário) e faixa da meta (70–140).
 class GlucoseHistoryChart extends StatelessWidget {
-  const GlucoseHistoryChart({super.key, required this.logs, this.height = 180, this.maxPoints = 7});
+  const GlucoseHistoryChart({
+    super.key,
+    required this.logs,
+    this.height = 180,
+    this.maxPoints = 7,
+    this.min = 70,
+    this.max = 140,
+  });
   final List<GlucoseLog> logs; // mais recente primeiro
   final double height;
   final int maxPoints;
+  final int min, max; // faixa da meta (definida pela nutricionista)
 
   @override
   Widget build(BuildContext context) {
@@ -187,15 +195,16 @@ class GlucoseHistoryChart extends StatelessWidget {
         child: const Center(child: Text('Sem medições para mostrar.', style: TextStyle(color: AppColors.muted))),
       );
     }
-    return SizedBox(height: height, width: double.infinity, child: CustomPaint(painter: _AxesChartPainter(data)));
+    return SizedBox(height: height, width: double.infinity, child: CustomPaint(painter: _AxesChartPainter(data, min, max)));
   }
 }
 
 class _AxesChartPainter extends CustomPainter {
-  _AxesChartPainter(this.data);
+  _AxesChartPainter(this.data, this.gMin, this.gMax);
   final List<GlucoseLog> data;
+  final int gMin, gMax;
 
-  static const double left = 34, right = 8, top = 16, bottom = 22;
+  static const double left = 34, right = 8, top = 16, bottom = 32;
 
   void _text(Canvas c, String t, Offset o, {bool centerX = false, bool alignRight = false}) {
     final tp = TextPainter(
@@ -211,20 +220,21 @@ class _AxesChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final plot = Rect.fromLTRB(left, top, size.width - right, size.height - bottom);
-    final maxV = data.map((e) => e.value).reduce(math.max);
-    const yMin = 40.0;
+    final maxV = math.max(data.map((e) => e.value).reduce(math.max), gMax);
+    final minV = math.min(data.map((e) => e.value).reduce(math.min), gMin);
+    final yMin = math.min(40.0, (minV / 10).floor() * 10 - 10.0);
     final yMax = math.max(200, (maxV / 50).ceil() * 50).toDouble();
     double yOf(num v) => plot.bottom - ((v - yMin) / (yMax - yMin)).clamp(0.0, 1.0) * plot.height;
 
     // faixa da meta
     canvas.drawRect(
-      Rect.fromLTRB(plot.left, yOf(140), plot.right, yOf(70)),
+      Rect.fromLTRB(plot.left, yOf(gMax), plot.right, yOf(gMin)),
       Paint()..color = AppColors.mint.withValues(alpha: .5),
     );
 
     // grade + rótulos do eixo Y
     final grid = Paint()..color = const Color(0xFFEDF1E3)..strokeWidth = 1;
-    for (var v = 50.0; v <= yMax; v += 50) {
+    for (var v = (yMin / 50).ceil() * 50.0; v <= yMax; v += 50) {
       canvas.drawLine(Offset(plot.left, yOf(v)), Offset(plot.right, yOf(v)), grid);
       _text(canvas, '${v.toInt()}', Offset(left - 6, yOf(v)), alignRight: true);
     }
@@ -256,8 +266,12 @@ class _AxesChartPainter extends CustomPainter {
     );
     for (var i = 0; i < n; i++) {
       final p = pt(i);
-      canvas.drawCircle(p, 3.5, Paint()..color = data[i].value > 140 ? AppColors.warn : AppColors.teal);
-      _text(canvas, data[i].time, Offset(p.dx, plot.bottom + 12), centerX: true);
+      final out = data[i].value > gMax || data[i].value < gMin;
+      canvas.drawCircle(p, 3.5, Paint()..color = out ? AppColors.warn : AppColors.teal);
+      // eixo X: data (quando existe) e hora da medição
+      final day = data[i].dayText;
+      _text(canvas, data[i].time, Offset(p.dx, plot.bottom + 11), centerX: true);
+      if (day.isNotEmpty) _text(canvas, day, Offset(p.dx, plot.bottom + 22), centerX: true);
     }
   }
 

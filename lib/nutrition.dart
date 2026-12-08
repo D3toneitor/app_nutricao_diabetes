@@ -131,7 +131,36 @@ class Nutrition {
   /// Macros somados do dia inteiro (meta do dia = soma do plano).
   Macros dayMacros() =>
       planByMeal.keys.fold<Macros>(const Macros(), (s, k) => s + mealMacros(k));
+
+  /// Fibras (e demais micronutrientes) somados de uma refeição do plano.
+  Micros mealMicros(String mealKey) =>
+      portions(mealKey).fold<Micros>(const Micros(), (s, p) => s + p.micros);
+
+  /// Fibras do dia inteiro (meta do dia = soma do plano).
+  Micros dayMicros() =>
+      planByMeal.keys.fold<Micros>(const Micros(), (s, k) => s + mealMicros(k));
+
+  /// Totais do dia de um plano QUALQUER (ex.: o de um paciente, visto pela nutricionista).
+  Future<({Macros macros, Micros micros})> totalsOf(Map<String, List<PlanItem>> plan) async {
+    var m = const Macros();
+    var u = const Micros();
+    for (final items in plan.values) {
+      for (final i in items) {
+        final a = _cache[i.tacoId] ?? await taco.porId(i.tacoId);
+        if (a == null) continue;
+        _cache[a.id] = a;
+        final p = Porcao(a, i.grams);
+        m = m + p.macros;
+        u = u + p.micros;
+      }
+    }
+    return (macros: m, micros: u);
+  }
 }
+
+/// "Arroz, integral, cozido" -> "Arroz integral cozido" (nomes da TACO sem vírgulas).
+String semVirgula(String nome) =>
+    nome.replaceAll(RegExp(r'\s*,\s*'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
 /// 12.5 -> "12,5"   (d = casas decimais)
 String fmtNum(double v, [int d = 1]) =>

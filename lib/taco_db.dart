@@ -159,10 +159,18 @@ class TacoDb {
 
   /// Busca por nome (ignora acento e maiúsculas). Esconde alimentos sem dado.
   Future<List<Alimento>> buscar(String texto, {int limite = 30}) async {
-    final termo = _semAcento(texto);
+    // Sem vírgulas: "arroz integral" acha "Arroz, integral, cozido",
+    // e a ordem das palavras não importa.
+    final termos = _semAcento(texto)
+        .replaceAll(',', ' ')
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
     final achados = [
       for (final e in await _carregar())
-        if (!e.alimento.semDado.contains('kcal') && e.busca.contains(termo)) e,
+        if (!e.alimento.semDado.contains('kcal') &&
+            termos.every((t) => e.busca.replaceAll(',', '').contains(t)))
+          e,
     ]..sort((a, b) => a.busca.compareTo(b.busca));
     return [for (final e in achados.take(limite)) e.alimento];
   }
