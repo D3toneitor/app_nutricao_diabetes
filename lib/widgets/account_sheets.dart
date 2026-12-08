@@ -69,6 +69,104 @@ void showUserSheet(BuildContext context, AppState state) {
   );
 }
 
+// ---------- Sino: lista de notificações ----------
+void showNotificationsSheet(BuildContext context, AppState state) {
+  state.refreshUnread(); // atualiza a bolinha e as mensagens novas
+  _sheet(context, _NotificationsList(state: state, host: context));
+}
+
+String _ago(DateTime d) {
+  final diff = DateTime.now().difference(d);
+  if (diff.inMinutes < 1) return 'agora';
+  if (diff.inMinutes < 60) return 'há ${diff.inMinutes} min';
+  if (diff.inHours < 24) return 'há ${diff.inHours} h';
+  return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+}
+
+IconData _kindIcon(String kind) => switch (kind) {
+      'meal' => Icons.restaurant,
+      'med' => Icons.medication_outlined,
+      'water' => Icons.local_drink_outlined,
+      'message' => Icons.chat_bubble_outline,
+      _ => Icons.warning_amber_rounded,
+    };
+
+class _NotificationsList extends StatelessWidget {
+  const _NotificationsList({required this.state, required this.host});
+  final AppState state;
+  final BuildContext host; // tela por baixo (para abrir outra janela depois de fechar esta)
+
+  void _open(BuildContext context, AppNotification n) {
+    state.markNotificationRead(n.id);
+    if (n.target != null && (n.kind == 'message' || n.kind == 'alert')) {
+      Navigator.pop(context);
+      state.openChat(n.target!);
+    } else if (n.kind == 'med') {
+      Navigator.pop(context);
+      state.setTab(2);
+    } else if (n.kind == 'meal') {
+      Navigator.pop(context);
+      state.setTab(1);
+    } else if (n.kind == 'water') {
+      Navigator.pop(context);
+      state.setTab(0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          final list = state.notifications;
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Expanded(child: Eyebrow('Central de avisos')),
+              if (state.role == Role.patient)
+                IconButton(
+                  tooltip: 'Configurar notificações',
+                  icon: const Icon(Icons.settings_outlined, size: 20),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    showNotificationSettingsSheet(host, state);
+                  },
+                ),
+            ]),
+            Text('Notificações', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            if (list.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: Text('Nenhuma notificação por enquanto.', style: TextStyle(color: AppColors.muted, fontSize: 13))),
+              )
+            else ...[
+              for (final n in list)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Stack(clipBehavior: Clip.none, children: [
+                    IconBubble(_kindIcon(n.kind), color: n.kind == 'alert' ? AppColors.warn : AppColors.teal),
+                    if (!n.read)
+                      const Positioned(right: -2, top: -2, child: CircleAvatar(radius: 5, backgroundColor: AppColors.danger)),
+                  ]),
+                  title: Text(n.title, style: TextStyle(fontWeight: n.read ? FontWeight.w600 : FontWeight.w800, fontSize: 14)),
+                  subtitle: Text('${n.body}\n${_ago(n.at)}', style: const TextStyle(fontSize: 12)),
+                  isThreeLine: true,
+                  onTap: () => _open(context, n),
+                ),
+              const SizedBox(height: 8),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                TextButton(onPressed: state.markAllNotificationsRead, child: const Text('Marcar todas como lidas')),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                  onPressed: state.clearNotifications,
+                  child: const Text('Limpar'),
+                ),
+              ]),
+            ],
+          ]);
+        },
+      );
+}
+
 // ---------- Configurações de notificação (sino do paciente) ----------
 void showNotificationSettingsSheet(BuildContext context, AppState state) =>
     _sheet(context, _NotificationForm(state: state));
@@ -82,6 +180,7 @@ class _NotificationForm extends StatefulWidget {
 
 class _NotificationFormState extends State<_NotificationForm> {
   late final NotificationPrefs draft = widget.state.notif.copy();
+  static const _goals = [1500, 2000, 2500, 3000, 3500];
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -117,6 +216,14 @@ class _NotificationFormState extends State<_NotificationForm> {
             DropdownMenuItem(value: '0', child: Text('Desativado')),
           ],
           onChanged: (v) => setState(() => draft.waterInterval = v ?? draft.waterInterval),
+        ),
+        const SizedBox(height: 12),
+        const Text('Meta diária de água', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<int>(
+          initialValue: _goals.contains(draft.waterGoalMl) ? draft.waterGoalMl : 2500,
+          items: [for (final g in _goals) DropdownMenuItem(value: g, child: Text('$g mL'))],
+          onChanged: (v) => setState(() => draft.waterGoalMl = v ?? draft.waterGoalMl),
         ),
         const SizedBox(height: 16),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [

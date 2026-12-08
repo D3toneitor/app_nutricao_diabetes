@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -133,10 +134,13 @@ class AppState extends ChangeNotifier {
     tab = 0;
     authenticated = true;
     notifyListeners();
+    _startEngine();
   }
 
   void logout() {
     AuthService.signOut();
+    _stopEngine();
+    _resetNotifications();
     if (AuthService.enabled) patients.clear(); // lista de pacientes não fica no aparelho
     nutritionistUid = null;
     nutritionistName = null;
@@ -376,6 +380,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> _accountRemoved() async {
     await AuthService.signOut();
+    _stopEngine();
+    _resetNotifications();
     _wipePatientData();
     dataOwner = null;
     nutritionistUid = null;
@@ -637,9 +643,12 @@ class AppState extends ChangeNotifier {
 
   // ---- Ações: paciente ----
   void addWater() {
+    _rollWaterDay();
     final before = water;
     water = double.parse((water + 0.25).toStringAsFixed(2));
-    if (before < 2.5 && water >= 2.5) confetti = true;
+    _lastWaterAt = DateTime.now();
+    final goal = notif.waterGoalMl / 1000;
+    if (before < goal && water >= goal) confetti = true;
     notifyListeners();
   }
 
@@ -650,9 +659,12 @@ class AppState extends ChangeNotifier {
 
   /// Registra água em mL (ex.: 250). `water` continua guardado em litros.
   void addWaterMl(int ml) {
+    _rollWaterDay();
     final before = water;
     water = double.parse((water + ml / 1000).toStringAsFixed(3));
-    if (before < 2.5 && water >= 2.5) confetti = true;
+    _lastWaterAt = DateTime.now();
+    final goal = notif.waterGoalMl / 1000;
+    if (before < goal && water >= goal) confetti = true;
     notifyListeners();
   }
 
@@ -720,11 +732,46 @@ class AppState extends ChangeNotifier {
     glucoseLogs.insert(0, g);
     notifyListeners();
     _push(() => ClinicRepository.addGlucose(g));
+    if (g.value > glucoseMax || g.value < glucoseMin) {
+      notify(
+        'alert',
+        'Glicemia fora da meta',
+        '${g.value} mg/dL está ${g.value > glucoseMax ? 'acima' : 'abaixo'} da sua meta ($glucoseMin–$glucoseMax). Avise sua nutricionista se persistir.',
+      );
+    }
   }
 
   void addMedication(Medication m) {
     medications.add(m);
     notifyListeners();
+  }
+
+  /// Check-up: marca (ou desmarca) que o remédio foi tomado hoje.
+  void toggleMedTaken(int id) {
+    final m = medications.firstWhere((x) => x.id == id);
+    final today = dateKey(DateTime.now());
+    if (m.takenOn(today)) {
+      m.takenDates.remove(today);
+    } else {
+      m.takenDates.add(today);
+    }
+    notifyListeners();
+  }
+
+  /// Próximo remédio ainda não tomado hoje (o primeiro cujo horário não passou;
+  /// se todos passaram, o mais antigo que ficou pendente). null = tudo tomado.
+  Medication? get nextMedication {
+    final today = dateKey(DateTime.now());
+    final pending = medications.where((m) => !m.takenOn(today)).toList();
+    if (pending.isEmpty) return null;
+    int mins(String hhmm) {
+      final p = hhmm.split(':');
+      return (int.tryParse(p[0]) ?? 0) * 60 + (int.tryParse(p.length > 1 ? p[1] : '0') ?? 0);
+    }
+    pending.sort((a, b) => mins(a.time).compareTo(mins(b.time)));
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    return pending.firstWhere((m) => mins(m.time) >= nowMin, orElse: () => pending.first);
   }
 
   void removeMedication(int id) {
@@ -776,6 +823,8 @@ class AppState extends ChangeNotifier {
       if (err != null) return err;
       await AuthService.signOut();
     }
+    _stopEngine();
+    _resetNotifications();
     _wipePatientData();
     _diets.clear();
     patients.clear();
@@ -802,6 +851,228 @@ class AppState extends ChangeNotifier {
   void toggleSetting(Role r, String key) {
     settings[r.name]![key] = !setting(r, key);
     notifyListeners();
+  }
+
+  // ---- Notificações (sininho) ----
+  final List<AppNotification> notifications = [];
+  int unreadMessages = 0; // mensagens recebidas e ainda não lidas (bolinha vermelha)
+  Timer? _engine;
+  int _engineTicks = 0;
+  final Set<String> _notified = {}; // evita avisar duas vezes a mesma coisa
+  DateTime? _seenMsgAt;
+  DateTime? _lastWaterAt;
+  DateTime _lastWaterReminder = DateTime.now();
+  String _waterDate = dateKey(DateTime.now());
+
+  /// A tela principal define o que fazer para mostrar o aviso (ex.: SnackBar).
+  void Function(String message)? toastHandler;
+
+  int get unreadNotifications => notifications.where((n) => !n.read).length;
+
+  bool get _onMessagesTab => role == Role.patient ? tab == 3 : tab == 1;
+
+  /// Liga os lembretes (só enquanto o app está aberto).
+  void resumeEngine() {
+    if (authenticated) _startEngine();
+  }
+
+  void _startEngine() {
+    _engine?.cancel();
+    _engine = Timer.periodic(const Duration(seconds: 20), (_) => _engineTick());
+    Future.delayed(const Duration(seconds: 2), _engineTick);
+  }
+
+  void _stopEngine() {
+    _engine?.cancel();
+    _engine = null;
+  }
+
+  void _resetNotifications() {
+    notifications.clear();
+    _notified.clear();
+    unreadMessages = 0;
+    _seenMsgAt = null;
+    _lastWaterAt = null;
+  }
+
+  /// Cria uma notificação. [key] evita repetir o mesmo aviso.
+  void notify(String kind, String title, String body, {String? key, String? target, bool toast = true}) {
+    if (key != null) {
+      if (_notified.contains(key)) return;
+      _notified.add(key);
+      if (_notified.length > 300) _notified.remove(_notified.first);
+    }
+    notifications.insert(
+      0,
+      AppNotification(
+        id: DateTime.now().microsecondsSinceEpoch,
+        kind: kind,
+        title: title,
+        body: body,
+        at: DateTime.now(),
+        target: target,
+      ),
+    );
+    if (notifications.length > 60) notifications.removeRange(60, notifications.length);
+    notifyListeners();
+    if (toast) toastHandler?.call('$title: $body');
+  }
+
+  void markNotificationRead(int id) {
+    for (final n in notifications) {
+      if (n.id == id) n.read = true;
+    }
+    notifyListeners();
+  }
+
+  void markAllNotificationsRead() {
+    for (final n in notifications) {
+      n.read = true;
+    }
+    notifyListeners();
+  }
+
+  void clearNotifications() {
+    notifications.clear();
+    notifyListeners();
+  }
+
+  void _rollWaterDay() {
+    final today = dateKey(DateTime.now());
+    if (_waterDate != today) {
+      _waterDate = today;
+      water = 0;
+      confetti = false;
+    }
+  }
+
+  static int _mins(String hhmm) {
+    final p = hhmm.split(':');
+    return (int.tryParse(p[0]) ?? 0) * 60 + (int.tryParse(p.length > 1 ? p[1] : '0') ?? 0);
+  }
+
+  Future<void> _engineTick() async {
+    if (!authenticated) return;
+    _engineTicks++;
+    _rollWaterDay();
+    if (role == Role.patient) {
+      _remindersTick();
+    } else {
+      if (_engineTicks % 3 == 0) await reloadPatients(); // ~1 min
+      _clinicalTick();
+    }
+    await refreshUnread();
+  }
+
+  /// Paciente: refeição, remédio e água, de acordo com as preferências.
+  void _remindersTick() {
+    final now = DateTime.now();
+    final today = dateKey(now);
+    final nowMin = now.hour * 60 + now.minute;
+    if (notif.meals) {
+      for (final m in meals) {
+        final t = mealTime(m.key, m.time);
+        final at = _mins(t);
+        final done = foodLogs.any((f) => f.meal == m.key && f.date == today);
+        if (nowMin >= at && nowMin <= at + 120 && !done) {
+          notify('meal', 'Hora de ${m.key.toLowerCase()}', 'Sua refeição está marcada para as $t. Depois, registre o que comeu.',
+              key: 'meal:$today:${m.key}');
+        }
+      }
+    }
+    if (notif.medication) {
+      for (final med in medications) {
+        final at = _mins(med.time);
+        if (nowMin >= at && nowMin <= at + 180 && !med.takenOn(today)) {
+          notify('med', 'Hora do remédio', '${med.name} · ${med.dose} às ${med.time}. Marque como tomado.',
+              key: 'med:$today:${med.id}');
+        }
+      }
+    }
+    final h = int.tryParse(notif.waterInterval) ?? 0;
+    if (h > 0 && now.hour >= 7 && now.hour < 22 && water * 1000 < notif.waterGoalMl) {
+      var base = _lastWaterReminder;
+      if (_lastWaterAt != null && _lastWaterAt!.isAfter(base)) base = _lastWaterAt!;
+      if (now.difference(base).inMinutes >= h * 60) {
+        _lastWaterReminder = now;
+        notify('water', 'Hora de beber água',
+            'Você bebeu ${(water * 1000).round()} mL hoje. Meta: ${notif.waterGoalMl} mL.');
+      }
+    }
+  }
+
+  /// Nutricionista: pacientes com glicemia fora da faixa definida por ela.
+  void _clinicalTick() {
+    final today = dateKey(DateTime.now());
+    for (final p in patients) {
+      if (p.inviteCode != null || p.glucose <= 0) continue;
+      if (p.glucose > p.glicMax || p.glucose < p.glicMin) {
+        notify('alert', 'Glicemia fora da meta', '${p.name}: ${p.glucose} mg/dL (meta ${p.glicMin}–${p.glicMax})',
+            key: 'alert:$today:${p.id}:${p.glucose}', target: p.name);
+      }
+    }
+  }
+
+  String _nameOfUid(String uid) {
+    if (role == Role.patient) return nutritionistName ?? 'Sua nutricionista';
+    for (final p in patients) {
+      if (p.uid == uid) return p.name;
+    }
+    return 'Paciente';
+  }
+
+  /// Conta as mensagens não lidas (bolinha vermelha) e avisa das novas.
+  Future<void> refreshUnread() async {
+    if (!AuthService.enabled || !authenticated) {
+      if (unreadMessages != 0) {
+        unreadMessages = 0;
+        notifyListeners();
+      }
+      return;
+    }
+    final me = AuthService.user?.id;
+    if (me == null) return;
+    try {
+      final rows = await ClinicRepository.recentMessages(); // mais novas primeiro
+      final unread = [
+        for (final r in rows)
+          if (r['para_id'] == me && r['lida_em'] == null) r,
+      ];
+      DateTime? newest;
+      final fresh = <String, List<Map<String, dynamic>>>{};
+      for (final r in unread) {
+        final d = DateTime.tryParse('${r['criado_em']}');
+        if (d == null) continue;
+        if (newest == null || d.isAfter(newest)) newest = d;
+        if (_seenMsgAt != null && d.isAfter(_seenMsgAt!)) {
+          fresh.putIfAbsent(r['de_id'] as String, () => []).add(r);
+        }
+      }
+      if (_seenMsgAt == null) {
+        _seenMsgAt = newest ?? DateTime.now(); // o que já estava não lido só vira bolinha
+      } else if (newest != null && newest.isAfter(_seenMsgAt!)) {
+        _seenMsgAt = newest;
+      }
+      if (setting(role, 'messages') && !_onMessagesTab) {
+        for (final e in fresh.entries) {
+          final name = _nameOfUid(e.key);
+          final last = (e.value.first['texto'] as String?) ?? '';
+          final preview = last.length > 60 ? '${last.substring(0, 60)}...' : last;
+          notify(
+            'message',
+            'Nova mensagem de $name',
+            e.value.length == 1 ? preview : '${e.value.length} mensagens novas. Última: $preview',
+            target: name,
+          );
+        }
+      }
+      if (unread.length != unreadMessages) {
+        unreadMessages = unread.length;
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('[Clinic] refreshUnread falhou: $e');
+    }
   }
 
   // ---- Persistência ----
@@ -835,6 +1106,11 @@ class AppState extends ChangeNotifier {
     'notif': notif.toJson(),
     'dataOwner': dataOwner,
     'mealTimes': mealTimes,
+    'notifications': notifications.map((e) => e.toJson()).toList(),
+    'notified': _notified.toList(),
+    'seenMsgAt': _seenMsgAt?.toIso8601String(),
+    'waterDate': _waterDate,
+    'lastWaterAt': _lastWaterAt?.toIso8601String(),
     'glucoseMin': glucoseMin,
     'glucoseMax': glucoseMax,
     'accountCreatedAt': accountCreatedAt?.toIso8601String(),
@@ -853,6 +1129,15 @@ class AppState extends ChangeNotifier {
       glucoseMax = (j['glucoseMax'] as num?)?.toInt() ?? glucoseMax;
       accountCreatedAt = DateTime.tryParse((j['accountCreatedAt'] as String?) ?? '');
       (j['mealTimes'] as Map?)?.forEach((k, v) => mealTimes['$k'] = '$v');
+      for (final e in (j['notifications'] as List?) ?? const []) {
+        notifications.add(AppNotification.fromJson(Map<String, dynamic>.from(e as Map)));
+      }
+      for (final k in (j['notified'] as List?) ?? const []) {
+        _notified.add('$k');
+      }
+      _seenMsgAt = DateTime.tryParse((j['seenMsgAt'] as String?) ?? '');
+      _lastWaterAt = DateTime.tryParse((j['lastWaterAt'] as String?) ?? '');
+      _waterDate = (j['waterDate'] as String?) ?? _waterDate;
 
       List<T> list<T>(String k, T Function(Map<String, dynamic>) f) =>
           (j[k] as List)
@@ -913,6 +1198,7 @@ class AppState extends ChangeNotifier {
           Map<String, dynamic>.from(j['notif'] as Map),
         );
       }
+      _rollWaterDay(); // a água de ontem não conta hoje
     } catch (_) {
       // dado salvo inválido: ignora e usa os valores padrão
     }

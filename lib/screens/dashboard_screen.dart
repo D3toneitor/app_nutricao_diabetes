@@ -332,10 +332,10 @@ class DashboardScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (state.water >= 2.5)
+                  if (state.water * 1000 >= state.notif.waterGoalMl)
                     const Icon(Icons.star, color: Color(0xFFD4A928)),
                   Text(
-                    '${_thousands((state.water * 1000).round())} mL / 2.500 mL',
+                    '${_thousands((state.water * 1000).round())} mL / ${_thousands(state.notif.waterGoalMl)} mL',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ],
@@ -344,7 +344,7 @@ class DashboardScreen extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: LinearProgressIndicator(
-                  value: (state.water / 2.5).clamp(0, 1),
+                  value: (state.water * 1000 / state.notif.waterGoalMl).clamp(0.0, 1.0).toDouble(),
                   minHeight: 10,
                   color: AppColors.blue,
                   backgroundColor: const Color(0xFFE6F0FB),
@@ -355,7 +355,7 @@ class DashboardScreen extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '${_thousands((state.water * 1000).round())} mL bebidos${state.water >= 2.5 ? ' · Meta alcançada' : ''}',
+                      '${_thousands((state.water * 1000).round())} mL bebidos${state.water * 1000 >= state.notif.waterGoalMl ? ' · Meta alcançada' : ''}',
                       style: const TextStyle(
                         color: AppColors.muted,
                         fontSize: 12,
@@ -372,41 +372,46 @@ class DashboardScreen extends StatelessWidget {
             ],
           ),
         ),
-        // Próximo lembrete
+        // Próximo lembrete de medicação (do check-up de hoje)
         if (state.medications.isNotEmpty)
-          AppCard(
-            onTap: () => state.setTab(2),
-            child: Row(
-              children: [
-                IconBubble(Icons.medication_outlined, color: AppColors.purple),
-                SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'PRÓXIMO LEMBRETE',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: AppColors.muted,
-                          fontWeight: FontWeight.w700,
+          Builder(builder: (context) {
+            final next = state.nextMedication;
+            return AppCard(
+              onTap: () => state.setTab(2),
+              child: Row(
+                children: [
+                  const IconBubble(Icons.medication_outlined, color: AppColors.purple),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          next == null ? 'MEDICAÇÃO' : 'PRÓXIMO LEMBRETE',
+                          style: const TextStyle(fontSize: 10, color: AppColors.muted, fontWeight: FontWeight.w700),
                         ),
-                      ),
-                      Text(
-                        state.medications.first.name,
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        '${state.medications.first.dose} · ${state.medications.first.type}',
-                        style: TextStyle(fontSize: 12, color: AppColors.muted),
-                      ),
-                    ],
+                        Text(
+                          next == null ? 'Tudo tomado hoje' : next.name,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        if (next != null)
+                          Text(
+                            '${next.dose} · ${next.type}',
+                            style: const TextStyle(fontSize: 12, color: AppColors.muted),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                Text(state.medications.first.time, style: TextStyle(fontWeight: FontWeight.w800)),
-              ],
-            ),
-          ),
+                  if (next != null) ...[
+                    Text(next.time, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    const SizedBox(width: 6),
+                    TextButton(onPressed: () => state.toggleMedTaken(next.id), child: const Text('Tomei')),
+                  ] else
+                    const Icon(Icons.check_circle, color: AppColors.teal),
+                ],
+              ),
+            );
+          }),
       ],
     );
   }

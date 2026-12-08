@@ -202,7 +202,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       });
       if (mudou || scrollToEnd) _scrollToEnd();
       if (rows.any((r) => r['para_id'] == me && r['lida_em'] == null)) {
-        ClinicRepository.markRead(other);
+        ClinicRepository.markRead(other).then((_) => widget.state.refreshUnread());
       }
     } catch (e) {
       debugPrint('[Mensagens] carregar falhou: $e');

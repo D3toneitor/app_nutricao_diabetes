@@ -152,13 +152,20 @@ class Medication {
     required this.time,
     required this.type,
     this.done = false,
-  });
+    this.prescriber = '',
+    List<String>? takenDates,
+  }) : takenDates = takenDates ?? [];
   final int id;
   final String name;
   final String dose;
   final String time;
   final String type;
   bool done;
+  final String prescriber; // quem fez a receita (nome cadastrado)
+  final List<String> takenDates; // dias (yyyy-MM-dd) em que foi tomado
+
+  bool takenOn(String dateKey) => takenDates.contains(dateKey);
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
@@ -166,6 +173,8 @@ class Medication {
     'time': time,
     'type': type,
     'done': done,
+    'prescriber': prescriber,
+    'takenDates': takenDates,
   };
   factory Medication.fromJson(Map<String, dynamic> j) => Medication(
     id: j['id'] as int,
@@ -174,6 +183,8 @@ class Medication {
     time: j['time'] as String,
     type: j['type'] as String,
     done: j['done'] == true,
+    prescriber: (j['prescriber'] as String?) ?? '',
+    takenDates: [for (final d in (j['takenDates'] as List?) ?? const []) '$d'],
   );
 }
 
@@ -359,25 +370,30 @@ class NotificationPrefs {
     this.meals = true,
     this.medication = true,
     this.waterInterval = '2',
+    this.waterGoalMl = 2500,
   });
   bool meals;
   bool medication;
   String waterInterval; // horas; '0' = desativado
+  int waterGoalMl; // meta diária de água
   NotificationPrefs copy() => NotificationPrefs(
     meals: meals,
     medication: medication,
     waterInterval: waterInterval,
+    waterGoalMl: waterGoalMl,
   );
   Map<String, dynamic> toJson() => {
     'meals': meals,
     'medication': medication,
     'waterInterval': waterInterval,
+    'waterGoalMl': waterGoalMl,
   };
   factory NotificationPrefs.fromJson(Map<String, dynamic> j) =>
       NotificationPrefs(
         meals: j['meals'] != false,
         medication: j['medication'] != false,
         waterInterval: (j['waterInterval'] as String?) ?? '2',
+        waterGoalMl: (j['waterGoalMl'] as num?)?.toInt() ?? 2500,
       );
 }
 class HydrationLog {
@@ -421,4 +437,44 @@ class Consulta {
         time: (j['time'] as String?) ?? '',
         typeLabel: (j['typeLabel'] as String?) ?? '',
       );
+}
+
+/// Uma notificação da central (sininho).
+/// [kind]: 'meal' | 'med' | 'water' | 'message' | 'alert'.
+class AppNotification {
+  AppNotification({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.body,
+    required this.at,
+    this.read = false,
+    this.target,
+  });
+  final int id;
+  final String kind;
+  final String title;
+  final String body;
+  final DateTime at;
+  bool read;
+  final String? target; // nome do contato (mensagens), para abrir a conversa
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    'title': title,
+    'body': body,
+    'at': at.toIso8601String(),
+    'read': read,
+    'target': target,
+  };
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+    id: (j['id'] as num).toInt(),
+    kind: j['kind'] as String,
+    title: j['title'] as String,
+    body: (j['body'] as String?) ?? '',
+    at: DateTime.tryParse((j['at'] as String?) ?? '') ?? DateTime.now(),
+    read: j['read'] == true,
+    target: j['target'] as String?,
+  );
 }

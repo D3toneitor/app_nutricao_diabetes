@@ -595,6 +595,8 @@ class _MedicationFormState extends State<_MedicationForm> {
   final name = TextEditingController();
   final dose = TextEditingController();
   final time = TextEditingController();
+  // quem fez a receita: começa com o nome cadastrado da nutricionista
+  late final prescriber = TextEditingController(text: widget.state.nutritionistName ?? '');
   String type = 'Medicamento';
 
   @override
@@ -602,6 +604,7 @@ class _MedicationFormState extends State<_MedicationForm> {
     name.dispose();
     dose.dispose();
     time.dispose();
+    prescriber.dispose();
     super.dispose();
   }
 
@@ -667,6 +670,18 @@ class _MedicationFormState extends State<_MedicationForm> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: prescriber,
+          textCapitalization: TextCapitalization.words,
+          decoration: InputDecoration(
+            labelText: 'Prescrito por',
+            hintText: 'Nome de quem fez a receita',
+            helperText: widget.state.nutritionistName == null
+                ? 'Opcional'
+                : 'Já vem com o nome cadastrado da sua nutricionista. Pode trocar.',
+          ),
+        ),
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -686,6 +701,7 @@ class _MedicationFormState extends State<_MedicationForm> {
                     dose: dose.text.trim(),
                     time: time.text,
                     type: type,
+                    prescriber: prescriber.text.trim(),
                   ),
                 );
                 Navigator.pop(context);

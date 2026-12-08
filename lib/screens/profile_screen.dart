@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../analytics.dart';
+import '../models.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -10,6 +11,15 @@ import 'terms_screen.dart';
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.state});
   final AppState state;
+
+  static const _goals = [1500, 2000, 2500, 3000, 3500];
+
+  /// Muda uma preferência de notificação e salva.
+  void _setNotif(void Function(NotificationPrefs) change) {
+    final d = state.notif.copy();
+    change(d);
+    state.saveNotif(d);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,14 +71,49 @@ class ProfileScreen extends StatelessWidget {
           const Eyebrow('Preferências'),
           const SizedBox(height: 2),
           const Text('Configurações', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-          if (patient)
+          if (patient) ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Lembretes de saúde', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              subtitle: const Text('Receber alertas de refeições, glicemia e medicamentos.'),
-              value: state.setting(role, 'reminders'),
-              onChanged: (_) => state.toggleSetting(role, 'reminders'),
+              title: const Text('Lembretes de refeição', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              subtitle: const Text('Avisar no horário de cada refeição do seu plano.'),
+              value: state.notif.meals,
+              onChanged: (v) => _setNotif((d) => d.meals = v),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Lembretes de medicação', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              subtitle: const Text('Avisar na hora dos medicamentos, vitaminas e suplementos.'),
+              value: state.notif.medication,
+              onChanged: (v) => _setNotif((d) => d.medication = v),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Lembrete de água', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              subtitle: const Text('Avisar se nenhuma água for registrada no período.'),
+              trailing: DropdownButton<String>(
+                value: state.notif.waterInterval,
+                underline: const SizedBox.shrink(),
+                items: const [
+                  DropdownMenuItem(value: '1', child: Text('1 h')),
+                  DropdownMenuItem(value: '2', child: Text('2 h')),
+                  DropdownMenuItem(value: '3', child: Text('3 h')),
+                  DropdownMenuItem(value: '4', child: Text('4 h')),
+                  DropdownMenuItem(value: '0', child: Text('Desligado')),
+                ],
+                onChanged: (v) => _setNotif((d) => d.waterInterval = v ?? d.waterInterval),
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Meta diária de água', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              trailing: DropdownButton<int>(
+                value: _goals.contains(state.notif.waterGoalMl) ? state.notif.waterGoalMl : 2500,
+                underline: const SizedBox.shrink(),
+                items: [for (final g in _goals) DropdownMenuItem(value: g, child: Text('$g mL'))],
+                onChanged: (v) => _setNotif((d) => d.waterGoalMl = v ?? d.waterGoalMl),
+              ),
+            ),
+          ],
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Novas mensagens', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),

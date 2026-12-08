@@ -15,6 +15,8 @@ import 'widgets/account_sheets.dart';
 import 'widgets/common.dart';
 import 'widgets/nutri_sheets.dart';
 
+final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AuthService.init(); // 1. Inicializa o Supabase primeiro
@@ -25,6 +27,11 @@ Future<void> main() async {
   } 
   final state = await AppState.load();
   await state.syncSession(); // confere se ainda ha login valido
+  // avisos (refeição, remédio, água, mensagem) aparecem em cima da tela
+  state.toastHandler = (m) => _messengerKey.currentState
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 6)));
+  state.resumeEngine();
   runApp(NutriMaisApp(state: state));
 }
 
@@ -34,6 +41,7 @@ class NutriMaisApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Nutri+',
+    scaffoldMessengerKey: _messengerKey,
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     home: RootScreen(state: state),
@@ -101,16 +109,13 @@ class RootScreen extends StatelessWidget {
           actions: [
             IconButton(
               tooltip: 'Notificações',
-              onPressed: () => patient
-                  ? showNotificationSettingsSheet(context, state)
-                  : showClinicalAlertsSheet(context, state),
-              icon: patient
-                  ? const Icon(Icons.notifications_none)
-                  : Badge(
-                      label: Text('clinicalAlertCount'),
-                      backgroundColor: AppColors.danger,
-                      child: Icon(Icons.notifications_none),
-                    ),
+              onPressed: () => showNotificationsSheet(context, state),
+              icon: Badge(
+                isLabelVisible: state.unreadNotifications > 0,
+                label: Text(state.unreadNotifications > 9 ? '9+' : '${state.unreadNotifications}'),
+                backgroundColor: AppColors.danger,
+                child: const Icon(Icons.notifications_none),
+              ),
             ),
             InkWell(
               borderRadius: BorderRadius.circular(20),
@@ -134,7 +139,8 @@ class RootScreen extends StatelessWidget {
               NavigationDestination(
                 icon: n.label == 'Mensagens'
                     ? Badge(
-                        label: const Text('2'),
+                        isLabelVisible: state.unreadMessages > 0,
+                        label: Text(state.unreadMessages > 9 ? '9+' : '${state.unreadMessages}'),
                         backgroundColor: AppColors.danger,
                         child: Icon(n.icon),
                       )

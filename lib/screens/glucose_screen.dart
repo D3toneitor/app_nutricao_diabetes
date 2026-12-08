@@ -69,9 +69,27 @@ class _GlucoseScreenState extends State<GlucoseScreen> {
           for (final med in state.medications)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: editing ? IconButton(icon: const Icon(Icons.delete_outline, color: AppColors.danger), onPressed: () => _confirmDelete(med)) : null,
-              title: Text(med.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text('${med.type} · ${med.dose}'),
+              isThreeLine: med.prescriber.isNotEmpty,
+              // check-up: marca quando o remédio foi tomado hoje
+              leading: editing
+                  ? IconButton(icon: const Icon(Icons.delete_outline, color: AppColors.danger), onPressed: () => _confirmDelete(med))
+                  : Checkbox(
+                      value: med.takenOn(dateKey(DateTime.now())),
+                      activeColor: AppColors.teal,
+                      onChanged: (_) => state.toggleMedTaken(med.id),
+                    ),
+              title: Text(
+                med.name,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  decoration: med.takenOn(dateKey(DateTime.now())) ? TextDecoration.lineThrough : null,
+                ),
+              ),
+              subtitle: Text(
+                med.prescriber.isEmpty
+                    ? '${med.type} · ${med.dose}'
+                    : '${med.type} · ${med.dose}\nPrescrito por ${med.prescriber}',
+              ),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.schedule, size: 14), const SizedBox(width: 4), Text(med.time)]),
             ),
           OutlinedButton.icon(onPressed: () => showAddMedicationSheet(context, state), icon: const Icon(Icons.add), label: const Text('Adicionar medicamento')),
