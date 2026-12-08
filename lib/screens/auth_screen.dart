@@ -5,6 +5,8 @@ import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../auth_service.dart';
+import '../widgets/city_field.dart';
+import 'terms_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, required this.state});
@@ -26,6 +28,20 @@ class _AuthScreenState extends State<AuthScreen> {
   String role = 'patient';
   bool terms = false;
   bool loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // link do convite: https://site/?convite=ABC123 abre o cadastro com o código
+    final c = (Uri.base.queryParameters['convite'] ?? '').trim().toUpperCase();
+    if (RegExp(r'^[A-Z0-9]{6}$').hasMatch(c)) {
+      creating = true;
+      role = 'patient';
+      inviteCode.text = c;
+    }
+  }
+
+  void _openTerms() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TermsScreen()));
 
   @override
   void dispose() {
@@ -91,34 +107,57 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   void _forgot() {
-    final ctl = TextEditingController();
+    final ctl = TextEditingController(text: email.text.trim());
+    final newPw = TextEditingController();
+    final newPw2 = TextEditingController();
+    final formKey = GlobalKey<FormState>();
     var sent = false;
+    var sending = false;
+    String? err;
     showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
-          title: Text(sent ? 'Verifique seu e-mail' : 'Recuperar senha'),
+          title: Text(sent ? 'Senha alterada' : 'Esqueceu a senha?'),
           content: sent
-              ? const Text(
-                  'Se o endereço estiver cadastrado, você receberá em instantes o link para criar uma nova senha.',
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Informe o seu e-mail cadastrado para receber o link de recuperação de senha.',
+              ? const Text('Pronto! Entre com o e-mail e a nova senha.')
+              : Form(
+                  key: formKey,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Informe o e-mail da conta e a nova senha.'),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: ctl,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: const InputDecoration(labelText: 'E-mail', hintText: 'voce@email.com'),
+                          validator: (v) => (v ?? '').contains('@') ? null : 'Informe um e-mail válido',
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: newPw,
+                          obscureText: true,
+                          decoration: const InputDecoration(labelText: 'Nova senha', hintText: 'Mínimo de 6 caracteres'),
+                          validator: (v) => (v ?? '').length >= 6 ? null : 'Mínimo de 6 caracteres',
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: newPw2,
+                          obscureText: true,
+                          decoration: const InputDecoration(labelText: 'Repita a nova senha'),
+                          validator: (v) => v == newPw.text ? null : 'As senhas não são iguais',
+                        ),
+                        if (err != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Text(err!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: ctl,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        labelText: 'E-mail',
-                        hintText: 'voce@email.com',
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
           actions: [
             if (sent)
@@ -132,16 +171,24 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: const Text('Cancelar'),
               ),
               FilledButton(
-                onPressed: () {
-                  if (ctl.text.contains('@')) setD(() => sent = true);
-                },
-                child: const Text('Enviar'),
+                onPressed: sending
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setD(() { sending = true; err = null; });
+                        final r = await widget.state.requestPasswordReset(ctl.text.trim(), newPw.text);
+                        setD(() {
+                          sending = false;
+                          if (r.ok) { sent = true; password.clear(); } else { err = r.message; }
+                        });
+                      },
+                child: Text(sending ? 'Salvando...' : 'Trocar senha'),
               ),
             ],
           ],
         ),
       ),
-    ).whenComplete(ctl.dispose);
+    ).whenComplete(() { ctl.dispose(); newPw.dispose(); newPw2.dispose(); });
   }
 
   @override
@@ -304,7 +351,7 @@ class _AuthScreenState extends State<AuthScreen> {
               labelText: 'Telefone',
               hintText: '(11) 99999-9999',
             ),
-            validator: _required,
+            validator: (v) => phoneIsValid(v ?? '') ? null : 'Informe o telefone com DDD',
           ),
           _gap(),
           TextFormField(
@@ -318,14 +365,7 @@ class _AuthScreenState extends State<AuthScreen> {
             validator: _required,
           ),
           _gap(),
-          TextFormField(
-            controller: city,
-            decoration: const InputDecoration(
-              labelText: 'Cidade',
-              hintText: 'Cidade, estado',
-            ),
-            validator: _required,
-          ),
+          CityField(controller: city, validator: _required),
           _gap(),
         ],
         TextFormField(
@@ -343,7 +383,7 @@ class _AuthScreenState extends State<AuthScreen> {
             alignment: Alignment.centerRight,
             child: TextButton(
               onPressed: _forgot,
-              child: const Text('Esqueci minha senha'),
+              child: const Text('Esqueceu a senha?'),
             ),
           ),
         _gap(),
@@ -387,9 +427,23 @@ class _AuthScreenState extends State<AuthScreen> {
             controlAffinity: ListTileControlAffinity.leading,
             value: terms,
             onChanged: (v) => setState(() => terms = v ?? false),
-            title: const Text(
-              'Li e aceito os termos de uso e a política de privacidade.',
-              style: TextStyle(fontSize: 12),
+            title: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('Li e aceito os ', style: TextStyle(fontSize: 12)),
+                InkWell(
+                  onTap: _openTerms,
+                  child: const Text('termos de uso',
+                      style: TextStyle(fontSize: 12, color: AppColors.teal, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
+                ),
+                const Text(' e a ', style: TextStyle(fontSize: 12)),
+                InkWell(
+                  onTap: _openTerms,
+                  child: const Text('política de privacidade',
+                      style: TextStyle(fontSize: 12, color: AppColors.teal, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
+                ),
+                const Text('.', style: TextStyle(fontSize: 12)),
+              ],
             ),
           ),
         const SizedBox(height: 16),

@@ -14,6 +14,22 @@ Future<void> _sheet(BuildContext context, Widget child) => showModalBottomSheet(
       ),
     );
 
+String _initialsOf(String name) {
+  final p = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+  if (p.isEmpty) return '?';
+  return (p.length == 1 ? p.first[0] : '${p.first[0]}${p.last[0]}').toUpperCase();
+}
+
+/// Paciente: tipo de diabetes. Nutricionista: especialidade e CRN cadastrados no perfil.
+String _roleLine(ProfileInfo p, bool patient) {
+  if (patient) return p.diabetes.isEmpty ? 'Paciente' : 'Paciente · ${p.diabetes}';
+  final parts = <String>[
+    if (p.detail2.isNotEmpty) p.detail2 else 'Nutricionista',
+    if (p.detail1.isNotEmpty) 'CRN ${p.detail1}',
+  ];
+  return parts.join(' · ');
+}
+
 // ---------- Menu do usuário (avatar no topo) ----------
 void showUserSheet(BuildContext context, AppState state) {
   final p = state.profile;
@@ -22,12 +38,12 @@ void showUserSheet(BuildContext context, AppState state) {
     context,
     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        InitialsAvatar(patient ? 'MC' : 'AL', radius: 24),
+        InitialsAvatar(_initialsOf(p.name), radius: 24),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            Text(patient ? 'Paciente' : 'Nutricionista', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+            Text(_roleLine(p, patient), style: const TextStyle(fontSize: 12, color: AppColors.muted)),
           ]),
         ),
       ]),
@@ -119,4 +135,37 @@ class _NotificationFormState extends State<_NotificationForm> {
           ),
         ]),
       ]);
+}
+
+
+// ---------- Excluir a própria conta ----------
+Future<void> confirmDeleteAccount(BuildContext context, AppState state) async {
+  final ctl = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: const Text('Excluir minha conta?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Seus dados e mensagens serão apagados do servidor. Isso não pode ser desfeito.'),
+          const SizedBox(height: 12),
+          const Text('Digite EXCLUIR para confirmar:', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          TextField(controller: ctl, textCapitalization: TextCapitalization.characters, onChanged: (_) => setD(() {})),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: ctl.text.trim().toUpperCase() == 'EXCLUIR' ? () => Navigator.pop(ctx, true) : null,
+            child: const Text('Excluir conta'),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctl.dispose();
+  if (ok != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final err = await state.deleteMyAccount();
+  if (err != null) messenger.showSnackBar(SnackBar(content: Text(err)));
 }

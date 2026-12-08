@@ -286,13 +286,38 @@ class AppState extends ChangeNotifier {
         phone: nz(p['telefone']),
         birthDate: nz(p['data_nascimento']),
         city: nz(p['cidade']),
+        detail1: nz(p['detalhe1']),
+        detail2: nz(p['detalhe2']),
+        detail3: nz(p['detalhe3']),
+        diabetes: nz(p['diabetes']),
       );
       if (r == Role.patient) _claimLocalData(p['id'] as String);
+      _syncOldProfileUp(p, profiles[r]!);
     }
     await _loadRemoteData(r);
     authenticate(r);
     return true;
   }
+
+  /// Contas antigas guardavam altura, peso, CRN etc. só no aparelho.
+  /// Se o servidor ainda está vazio e o e-mail confere, envia o que está aqui.
+  void _syncOldProfileUp(Map<String, dynamic> server, ProfileInfo local) {
+    bool empty(Object? v) => !(v is String && v.trim().isNotEmpty);
+    final serverEmpty = empty(server['detalhe1']) && empty(server['detalhe2']) &&
+        empty(server['detalhe3']) && empty(server['diabetes']);
+    final localHas = local.detail1.isNotEmpty || local.detail2.isNotEmpty ||
+        local.detail3.isNotEmpty || local.diabetes.isNotEmpty;
+    final sameAccount = (server['email'] as String? ?? '').toLowerCase() == AuthService.user?.email?.toLowerCase();
+    if (serverEmpty && localHas && sameAccount) {
+      ClinicRepository.updateMyProfile(local).catchError((e) => debugPrint('[Clinic] sync perfil: $e'));
+    }
+  }
+
+  // ---- Esqueci a senha (DEMONSTRAÇÃO) ----
+  /// Troca a senha direto, sem e-mail: só informa e-mail + nova senha.
+  /// ATENÇÃO: só para demonstração. Em produção, a troca precisa de confirmação por e-mail.
+  Future<AuthResult> requestPasswordReset(String email, String newPassword) =>
+      AuthService.resetPasswordDemo(email, newPassword);
 
   // ---- Conta removida pela nutricionista ----
   /// Mensagem mostrada na tela de login (ex.: conta removida).
@@ -398,8 +423,16 @@ class AppState extends ChangeNotifier {
 
   // ---- Nutricionista: pacientes, convites e dieta ----
   /// Pacientes com conta (os convites pendentes não contam).
-  int get patientCount =>
-      patients.where((p) => p.inviteCode == null).length + (AuthService.enabled ? 0 : 20);
+  int get activePatients => patients.where((p) => p.inviteCode == null && p.status != 'Pendente').length;
+  int get patientCount => activePatients;
+
+  /// Consultas agendadas de segunda a domingo da semana atual.
+  int get appointmentsThisWeek {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day).subtract(Duration(days: now.weekday - 1));
+    final end = start.add(const Duration(days: 7));
+    return appointments.where((a) => !a.date.isBefore(start) && a.date.isBefore(end)).length;
+  }
 
   static String _initialsOf(String name) => name
       .split(' ')
@@ -608,6 +641,38 @@ class AppState extends ChangeNotifier {
   void saveProfile(Role r, ProfileInfo p) {
     profiles[r] = p;
     notifyListeners();
+    if (AuthService.enabled && authenticated) {
+      ClinicRepository.updateMyProfile(p).catchError((e) => debugPrint('[Clinic] updateMyProfile: $e'));
+    }
+  }
+
+  /// Exclui a própria conta. Devolve null se deu certo, ou o erro.
+  Future<String?> deleteMyAccount() async {
+    if (AuthService.enabled) {
+      final err = await ClinicRepository.deleteMyAccount();
+      if (err != null) return err;
+      await AuthService.signOut();
+    }
+    _wipePatientData();
+    _diets.clear();
+    patients.clear();
+    appointments.clear();
+    for (final r in Role.values) {
+      profiles[r] = const ProfileInfo(
+        name: '', email: '', phone: '', birthDate: '', city: '',
+        detail1: '', detail2: '', detail3: '',
+      );
+    }
+    dataOwner = null;
+    nutritionistUid = null;
+    nutritionistName = null;
+    authenticated = false;
+    role = Role.patient;
+    tab = 0;
+    messageTarget = '';
+    notice = 'Sua conta foi excluída.';
+    notifyListeners();
+    return null;
   }
 
   bool setting(Role r, String key) => settings[r.name]![key] ?? false;

@@ -131,6 +131,29 @@ class AuthService {
     }
   }
 
+  // ---------------- esqueci a senha (DEMONSTRAÇÃO) ----------------
+  /// Troca a senha sem e-mail, pela função `redefinir_senha_demo` do banco.
+  /// Só para demonstração: qualquer pessoa que souber o e-mail consegue trocar a senha.
+  static Future<AuthResult> resetPasswordDemo(String email, String newPassword) async {
+    if (!enabled) return const AuthResult(ok: false, message: 'Supabase não configurado.');
+    try {
+      final r = await _c.rpc('redefinir_senha_demo', params: {
+        'p_email': email.trim().toLowerCase(),
+        'p_senha': newPassword,
+      });
+      if (r == true) return const AuthResult(ok: true);
+      return const AuthResult(ok: false, message: 'Não encontramos uma conta com esse e-mail.');
+    } on PostgrestException catch (e) {
+      debugPrint('[Supabase] resetPasswordDemo ERRO: ${e.code} ${e.message}');
+      if (e.message.contains('senha_curta')) {
+        return const AuthResult(ok: false, message: 'A senha precisa ter pelo menos 6 caracteres.');
+      }
+      return AuthResult(ok: false, message: 'Não foi possível trocar a senha: ${e.message}');
+    } catch (e) {
+      return AuthResult(ok: false, message: 'Falha ao conectar: $e');
+    }
+  }
+
   static Future<void> signOut() async {
     if (!enabled) return;
     try {
@@ -168,7 +191,10 @@ class AuthService {
     if (m.contains('database error saving new user')) {
       return 'Não foi possível criar a conta. Confira o código de convite (ele vale uma vez só e por 7 dias).';
     }
-    if (m.contains('rate limit')) {
+    if (m.contains('same password') || m.contains('different from the old')) {
+      return 'A nova senha precisa ser diferente da senha atual.';
+    }
+    if (m.contains('rate limit') || m.contains('security purposes')) {
       return 'Muitas tentativas. Aguarde um pouco e tente de novo.';
     }
     return msg;

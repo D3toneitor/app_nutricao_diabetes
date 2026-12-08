@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_service.dart';
+import 'models.dart';
 import 'nutrition.dart';
 
 class ClinicRepository {
@@ -22,6 +23,12 @@ class ClinicRepository {
     return String.fromCharCodes(
       List.generate(6, (_) => _alphabet.codeUnitAt(r.nextInt(_alphabet.length))),
     );
+  }
+
+  /// Link para o paciente abrir o app já no cadastro, com o código preenchido.
+  static String inviteLink(String code) {
+    final base = kIsWeb && Uri.base.origin.startsWith('http') ? Uri.base.origin : 'https://nutrimais-e5224.web.app';
+    return '$base/?convite=${normalizeCode(code)}';
   }
 
   static String normalizeCode(String s) => s.trim().toUpperCase();
@@ -215,6 +222,36 @@ class ClinicRepository {
   }
 
   // ---------------- conta ----------------
+  /// Grava no servidor os dados do perfil que a pessoa pode editar.
+  static Future<void> updateMyProfile(ProfileInfo p) async {
+    final uid = AuthService.user?.id;
+    if (uid == null) return;
+    await _c.from('perfil').update({
+      'nome': p.name,
+      'telefone': p.phone,
+      'data_nascimento': p.birthDate,
+      'cidade': p.city,
+      'detalhe1': p.detail1,
+      'detalhe2': p.detail2,
+      'detalhe3': p.detail3,
+      'diabetes': p.diabetes,
+    }).eq('id', uid);
+  }
+
+  /// Apaga a própria conta e os dados dela. Devolve null se deu certo, ou o erro.
+  static Future<String?> deleteMyAccount() async {
+    try {
+      await _c.rpc('excluir_minha_conta');
+      return null;
+    } on PostgrestException catch (e) {
+      debugPrint('[Clinic] deleteMyAccount: ${e.code} ${e.message}');
+      return 'Não foi possível excluir a conta: ${e.message}';
+    } catch (e) {
+      debugPrint('[Clinic] deleteMyAccount falhou: $e');
+      return 'Sem conexão. Tente de novo.';
+    }
+  }
+
   /// Perfil do usuário logado. null = a conta não existe mais (foi excluída).
   /// Lança exceção se não deu para consultar (ex.: sem internet).
   static Future<Map<String, dynamic>?> perfilStrict() async {

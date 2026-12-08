@@ -31,31 +31,7 @@ class PatientDetailScreen extends StatelessWidget {
           IconButton(
             tooltip: 'Excluir paciente',
             icon: const Icon(Icons.delete_outline),
-            onPressed: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Excluir paciente'),
-                  content: Text('Deseja remover ${patient.name}?'),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: const Text('Cancelar'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('Excluir'),
-                    ),
-                  ],
-                ),
-              );
-              if (ok == true && context.mounted) {
-                state.patients.removeWhere((p) => p.id == patient.id);
-                // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-                state.notifyListeners();
-                Navigator.of(context).pop();
-              }
-            },
+            onPressed: () => confirmDeletePatient(context, state, patient, closeScreen: true),
           ),
         ],
       ),

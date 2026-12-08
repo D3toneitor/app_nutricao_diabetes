@@ -1,5 +1,7 @@
 import '../models.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../clinic_repository.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import 'common.dart';
@@ -349,9 +351,8 @@ void showClinicalAlertsSheet(BuildContext context, AppState state) {
   );
 }
 
-// ---------- Adicionar paciente ----------
-void showAddPatientSheet(BuildContext context, AppState state) =>
-    _sheet(context, _AddPatientForm(state: state));
+// ---------- Adicionar paciente (gera o código de cadastro) ----------
+void showAddPatientSheet(BuildContext context, AppState state) => _sheet(context, _AddPatientForm(state: state));
 
 class _AddPatientForm extends StatefulWidget {
   const _AddPatientForm({required this.state});
@@ -363,58 +364,190 @@ class _AddPatientForm extends StatefulWidget {
 class _AddPatientFormState extends State<_AddPatientForm> {
   final _key = GlobalKey<FormState>();
   final name = TextEditingController();
-  final email = TextEditingController();
+  late final code = TextEditingController(text: ClinicRepository.generateCode());
+  bool saving = false;
+  String? created; // código criado: mostra a tela de sucesso
+  String? error;
 
   @override
-  void dispose() {
-    name.dispose();
-    email.dispose();
-    super.dispose();
+  void dispose() { name.dispose(); code.dispose(); super.dispose(); }
+
+  Future<void> _create() async {
+    if (!_key.currentState!.validate()) return;
+    setState(() { saving = true; error = null; });
+    final c = ClinicRepository.normalizeCode(code.text);
+    final err = await widget.state.createInvite(code: c, patientName: name.text);
+    if (!mounted) return;
+    setState(() {
+      saving = false;
+      if (err == null) { created = c; } else { error = err; }
+    });
   }
 
   @override
-  Widget build(BuildContext context) => Form(
+  Widget build(BuildContext context) => created != null ? _done(context, created!) : _form(context);
+
+  Widget _form(BuildContext context) => Form(
         key: _key,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const _Title('Novo registro', 'Adicionar novo paciente'),
           TextFormField(
             controller: name,
-            decoration: const InputDecoration(labelText: 'Nome completo', hintText: 'Ex.: João da Silva'),
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Nome do paciente', hintText: 'Ex.: João da Silva'),
             validator: (v) => (v ?? '').trim().isEmpty ? 'Obrigatório' : null,
           ),
           const SizedBox(height: 12),
           TextFormField(
-            controller: email,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'E-mail', hintText: 'paciente@email.com'),
+            controller: code,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')), LengthLimitingTextInputFormatter(6)],
+            decoration: InputDecoration(
+              labelText: 'Código de cadastro',
+              helperText: '6 letras ou números. Pode trocar pelo que preferir.',
+              suffixIcon: IconButton(
+                tooltip: 'Gerar outro',
+                icon: const Icon(Icons.refresh),
+                onPressed: () => setState(() => code.text = ClinicRepository.generateCode()),
+              ),
+            ),
+            validator: (v) => ClinicRepository.validCodeFormat(ClinicRepository.normalizeCode(v ?? '')) ? null : 'Use exatamente 6 letras ou números',
           ),
           const SizedBox(height: 12),
-          const Text(
-            'O paciente receberá um convite para completar seu cadastro e responder à avaliação inicial.',
-            style: TextStyle(fontSize: 12, color: AppColors.muted),
-          ),
+          const Text('O paciente digita este código ao criar a conta. Vale por 7 dias e só pode ser usado uma vez.', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+            ),
           const SizedBox(height: 16),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
             const SizedBox(width: 8),
-            FilledButton(
-              onPressed: () {
-                if (!_key.currentState!.validate()) return;
-                final n = name.text.trim();
-                widget.state.addPatient(Patient(
-                  id: DateTime.now().millisecondsSinceEpoch,
-                  name: n,
-                  initials: n.split(' ').where((p) => p.isNotEmpty).map((p) => p[0]).take(2).join().toUpperCase(),
-                  condition: 'Aguardando avaliação',
-                  last: 'Novo paciente',
-                  glucose: 0,
-                  status: 'Pendente',
-                ));
-                Navigator.pop(context);
-              },
-              child: const Text('Enviar convite'),
-            ),
+            FilledButton(onPressed: saving ? null : _create, child: Text(saving ? 'Criando...' : 'Criar código')),
           ]),
         ]),
       );
+
+  Widget _done(BuildContext context, String c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const _Title('Tudo certo', 'Código criado'),
+        _CodeBox(c),
+        const SizedBox(height: 12),
+        Text('Passe este código para ${name.text.trim()}. Ele vale por 7 dias e só pode ser usado uma vez.', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        const SizedBox(height: 12),
+        _LinkBox(c),
+        const SizedBox(height: 16),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          OutlinedButton.icon(onPressed: () => _copy(context, c, 'Código copiado.'), icon: const Icon(Icons.copy, size: 16), label: const Text('Copiar código')),
+          const SizedBox(width: 8),
+          FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Concluir')),
+        ]),
+      ]);
+}
+
+Future<void> _copy(BuildContext context, String text, String msg) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+}
+
+/// Link que abre o app/site já no cadastro, com o código preenchido.
+class _LinkBox extends StatelessWidget {
+  const _LinkBox(this.code);
+  final String code;
+  @override
+  Widget build(BuildContext context) {
+    final link = ClinicRepository.inviteLink(code);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(border: Border.all(color: AppColors.mint, width: 2), borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [
+        const Icon(Icons.link, size: 18, color: AppColors.teal),
+        const SizedBox(width: 8),
+        Expanded(child: SelectableText(link, style: const TextStyle(fontSize: 12))),
+        IconButton(
+          tooltip: 'Copiar link',
+          icon: const Icon(Icons.copy, size: 18),
+          onPressed: () => _copy(context, link, 'Link copiado.'),
+        ),
+      ]),
+    );
+  }
+}
+
+class _CodeBox extends StatelessWidget {
+  const _CodeBox(this.code);
+  final String code;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 18),
+        decoration: BoxDecoration(color: AppColors.mint, borderRadius: BorderRadius.circular(14)),
+        child: Center(
+          child: SelectableText(code, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: 6, color: AppColors.deep)),
+        ),
+      );
+}
+
+// ---------- Convite que ainda não foi usado ----------
+void showInviteSheet(BuildContext context, AppState state, Patient p) =>
+    _sheet(context, _InviteDetail(state: state, patient: p));
+
+class _InviteDetail extends StatelessWidget {
+  const _InviteDetail({required this.state, required this.patient});
+  final AppState state;
+  final Patient patient;
+  @override
+  Widget build(BuildContext context) {
+    final code = patient.inviteCode ?? '';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _Title('Aguardando cadastro', patient.name),
+      _CodeBox(code),
+      const SizedBox(height: 12),
+      const Text('O paciente ainda não criou a conta. Passe o código ou o link abaixo para ele.', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      const SizedBox(height: 12),
+      _LinkBox(code),
+      const SizedBox(height: 16),
+      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        TextButton(
+          onPressed: () async {
+            final err = await state.deletePatient(patient);
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Convite cancelado.')));
+          },
+          child: const Text('Cancelar convite', style: TextStyle(color: AppColors.danger)),
+        ),
+        const SizedBox(width: 8),
+        FilledButton.icon(onPressed: () => _copy(context, code, 'Código copiado.'), icon: const Icon(Icons.copy, size: 16), label: const Text('Copiar código')),
+      ]),
+    ]);
+  }
+}
+
+// ---------- Excluir paciente ----------
+/// Pergunta antes de excluir. Se [closeScreen] for true, fecha a tela de detalhes depois.
+Future<void> confirmDeletePatient(BuildContext context, AppState state, Patient p, {bool closeScreen = false}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Excluir ${p.name}?'),
+      content: const Text('O paciente perde o acesso e a conta é apagada. Para voltar, ele precisará de um novo código. Isso não pode ser desfeito.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Excluir'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final err = await state.deletePatient(p);
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? '${p.name} foi excluído.')));
+  if (err == null && closeScreen) Navigator.of(context).pop();
 }

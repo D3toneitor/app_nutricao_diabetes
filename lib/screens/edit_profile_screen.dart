@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../analytics.dart';
 import '../app_state.dart';
+import '../auth_service.dart';
+import '../widgets/city_field.dart';
 import '../widgets/common.dart';
 
 class EditProfileScreen extends StatefulWidget {
@@ -39,7 +42,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     widget.state.saveProfile(
       widget.state.role,
       p.copyWith(
-        name: name.text.trim(), email: email.text.trim(), phone: phone.text, birthDate: birth.text.trim(), city: city.text.trim(),
+        name: name.text.trim(), email: email.text.trim(), phone: formatPhone(phone.text), birthDate: birth.text.trim(), city: city.text.trim(),
         detail1: d1.text.trim(), detail2: d2.text.trim(), detail3: d3.text.trim(), diabetes: patient ? diabetes : '',
       ),
     );
@@ -58,13 +61,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               const SizedBox(height: 12),
               TextFormField(controller: name, decoration: const InputDecoration(labelText: 'Nome completo'), validator: _req),
               _gap(),
-              TextFormField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-mail'), validator: (v) => (v ?? '').contains('@') ? null : 'E-mail inválido'),
+              TextFormField(controller: email, readOnly: AuthService.enabled, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: 'E-mail', helperText: AuthService.enabled ? 'O e-mail é o seu login e não pode ser alterado aqui.' : null), validator: (v) => (v ?? '').contains('@') ? null : 'E-mail inválido'),
               _gap(),
-              TextFormField(controller: phone, keyboardType: TextInputType.phone, inputFormatters: [FilteringTextInputFormatter.digitsOnly, PhoneFormatter()], decoration: const InputDecoration(labelText: 'Telefone'), validator: _req),
+              TextFormField(controller: phone, keyboardType: TextInputType.phone, inputFormatters: [FilteringTextInputFormatter.digitsOnly, PhoneFormatter()], decoration: const InputDecoration(labelText: 'Telefone', hintText: '(11) 99999-9999'), validator: (v) => phoneIsValid(v ?? '') ? null : 'Informe o telefone com DDD'),
               _gap(),
               TextFormField(controller: birth, decoration: const InputDecoration(labelText: 'Data de nascimento'), validator: _req),
               _gap(),
-              TextFormField(controller: city, decoration: const InputDecoration(labelText: 'Cidade'), validator: _req),
+              CityField(controller: city, validator: _req),
               const SizedBox(height: 24),
               Text(patient ? 'Dados de saúde' : 'Dados profissionais', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
               const SizedBox(height: 12),
@@ -77,11 +80,21 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
                 _gap(),
               ],
-              TextFormField(controller: d1, decoration: InputDecoration(labelText: patient ? 'Altura' : 'CRN'), validator: _req),
+              TextFormField(controller: d1, decoration: InputDecoration(labelText: patient ? 'Altura' : 'CRN', hintText: patient ? 'Ex.: 1,70 m' : null), validator: _req),
               _gap(),
-              TextFormField(controller: d2, decoration: InputDecoration(labelText: patient ? 'Peso atual' : 'Especialidade'), validator: _req),
+              TextFormField(controller: d2, decoration: InputDecoration(labelText: patient ? 'Peso atual' : 'Especialidade', hintText: patient ? 'Ex.: 72 kg' : null), validator: _req),
               _gap(),
               TextFormField(controller: d3, decoration: InputDecoration(labelText: patient ? 'Meta de peso' : 'Horário de atendimento'), validator: _req),
+              if (patient) ...[
+                _gap(),
+                ListenableBuilder(
+                  listenable: Listenable.merge([d1, d2]),
+                  builder: (context, _) => InputDecorator(
+                    decoration: const InputDecoration(labelText: 'IMC (calculado automaticamente)'),
+                    child: Text(bmiText(d1.text, d2.text), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
               const SizedBox(height: 22),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),

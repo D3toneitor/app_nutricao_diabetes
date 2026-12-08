@@ -77,22 +77,28 @@ Color statusColor(String status) => switch (status) {
       _ => AppColors.teal,
     };
 
-/// Máscara (11) 99999-9999 para campos de telefone.
+/// "11999998888" -> "(11) 99999-8888"; "1133334444" -> "(11) 3333-4444".
+String formatPhone(String raw) {
+  final all = raw.replaceAll(RegExp(r'\D'), '');
+  final d = all.length > 11 ? all.substring(0, 11) : all;
+  if (d.isEmpty) return '';
+  if (d.length <= 2) return '($d';
+  if (d.length <= 6) return '(${d.substring(0, 2)}) ${d.substring(2)}';
+  if (d.length <= 10) return '(${d.substring(0, 2)}) ${d.substring(2, 6)}-${d.substring(6)}';
+  return '(${d.substring(0, 2)}) ${d.substring(2, 7)}-${d.substring(7)}';
+}
+
+/// Telefone com DDD: 10 dígitos (fixo) ou 11 (celular).
+bool phoneIsValid(String raw) {
+  final d = raw.replaceAll(RegExp(r'\D'), '');
+  return d.length == 10 || d.length == 11;
+}
+
+/// Máscara (11) 99999-9999 (ou (11) 3333-4444) para campos de telefone.
 class PhoneFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final all = newValue.text.replaceAll(RegExp(r'\D'), '');
-    final d = all.length > 11 ? all.substring(0, 11) : all;
-    String out;
-    if (d.isEmpty) {
-      out = '';
-    } else if (d.length <= 2) {
-      out = '($d';
-    } else if (d.length <= 7) {
-      out = '(${d.substring(0, 2)}) ${d.substring(2)}';
-    } else {
-      out = '(${d.substring(0, 2)}) ${d.substring(2, 7)}-${d.substring(7)}';
-    }
+    final out = formatPhone(newValue.text);
     return TextEditingValue(text: out, selection: TextSelection.collapsed(offset: out.length));
   }
 }
